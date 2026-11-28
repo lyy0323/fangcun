@@ -9,8 +9,10 @@
 本服务负责：释义查询、词库搜索、典故、统计、埋点。
 """
 
-import json, os, sys, hashlib, time
+import http.client
+import json, os, sys, hashlib, socket, ssl, threading, time
 from datetime import datetime, timezone, timedelta
+from urllib.parse import quote, urlsplit
 
 from flask import Flask, request, jsonify, g, redirect
 from flask_cors import CORS
@@ -363,6 +365,15 @@ def dashboard():
 # 透传路由走 track_api_call 统计（/api/* 且非 /api/_，状态 < 400）。
 
 CHECKER_URL = os.environ.get("CHECKER_URL", "https://checker.sjtuguoxue.space")
+_CHECKER = urlsplit(CHECKER_URL)
+
+# 到 checker 的跨境链路：TCP/TLS 建连实测 1–20s（会丢 SYN），而 checker 本身 0.3–1s。
+# 原先每个请求都新建连接，一次握手卡住就等满 30s 再 502；改为按线程复用长连接，
+# 建连用短超时并重试，让偶发丢包变成一次快速重连而不是 30s 超时。
+CHECKER_CONNECT_TIMEOUT = float(os.environ.get("CHECKER_CONNECT_TIMEOUT", "5"))
+CHECKER_READ_TIMEOUT = float(os.environ.get("CHECKER_READ_TIMEOUT", "12"))
+CHECKER_MAX_ATTEMPTS = max(1, int(os.environ.get("CHECKER_MAX_ATTEMPTS", "3")))
+CHECKER_IDLE_LIMIT = float(os.environ.get("CHECKER_IDLE_LIMIT", "40"))
 
 # checker 透传端点：统计归一为 api 来源（后端调用），不计入前端事件/其他来源桶
 CHECKER_PROXY_ROUTES = {
@@ -371,47 +382,117 @@ CHECKER_PROXY_ROUTES = {
     "/api/rules/list", "/api/char/lookup",
 }
 
+_checker_tls = None
+_checker_tls_lock = threading.Lock()
+_checker_local = threading.local()
 
-def _checker_proxy_ssl():
+
+def _checker_ssl_context():
     """Android/部分环境需要 certifi 根证书；不可用时退回系统默认。"""
+    global _checker_tls
+    if _checker_tls is None:
+        with _checker_tls_lock:
+            if _checker_tls is None:
+                try:
+                    import certifi
+                    _checker_tls = ssl.create_default_context(cafile=certifi.where())
+                except Exception:
+                    _checker_tls = ssl.create_default_context()
+    return _checker_tls
+
+
+def _checker_keepalive(sock):
+    """开启 TCP keepalive，让中间设备别把长连接悄悄回收。"""
     try:
-        import ssl
-        import certifi
-        return ssl.create_default_context(cafile=certifi.where())
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in (("TCP_KEEPIDLE", 30), ("TCP_KEEPINTVL", 10), ("TCP_KEEPCNT", 3)):
+            option = getattr(socket, name, None)
+            if option is not None:
+                sock.setsockopt(socket.IPPROTO_TCP, option, value)
     except Exception:
-        return None
+        pass
+
+
+def _checker_drop():
+    conn = getattr(_checker_local, "conn", None)
+    _checker_local.conn = None
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _checker_connection():
+    """取当前线程复用的连接；空闲过久或不存在则重新建连。"""
+    conn = getattr(_checker_local, "conn", None)
+    if conn is not None and time.time() - getattr(_checker_local, "used_at", 0) > CHECKER_IDLE_LIMIT:
+        _checker_drop()
+        conn = None
+    if conn is None:
+        if _CHECKER.scheme == "https":
+            conn = http.client.HTTPSConnection(
+                _CHECKER.hostname, _CHECKER.port or 443,
+                timeout=CHECKER_CONNECT_TIMEOUT, context=_checker_ssl_context(),
+            )
+        else:
+            conn = http.client.HTTPConnection(
+                _CHECKER.hostname, _CHECKER.port or 80, timeout=CHECKER_CONNECT_TIMEOUT,
+            )
+        conn.connect()
+        if conn.sock is not None:
+            conn.sock.settimeout(CHECKER_READ_TIMEOUT)
+            _checker_keepalive(conn.sock)
+        _checker_local.conn = conn
+    return conn
+
+
+def _checker_request(method: str, target: str, body=None, content_type: str = "application/json"):
+    """向 checker 发一次请求。连接复用；建连/读失败则丢弃连接并重试。
+
+    返回 (status, content_type, payload)。重试耗尽后抛出最后一次异常，
+    由调用方转成 502 —— 统计口径不变（只有 <400 的透传请求计入 record_call）。
+    """
+    headers = {
+        "Content-Type": content_type,
+        "Accept": "application/json",
+        "Connection": "keep-alive",
+    }
+    last_error = None
+    for attempt in range(CHECKER_MAX_ATTEMPTS):
+        try:
+            conn = _checker_connection()
+            conn.request(method, target, body=body, headers=headers)
+            resp = conn.getresponse()
+            payload = resp.read()
+            if resp.will_close:
+                _checker_drop()
+            else:
+                _checker_local.used_at = time.time()
+            return resp.status, resp.getheader("Content-Type") or "application/json", payload
+        except Exception as exc:  # 建连/握手/读超时、对端关闭连接
+            last_error = exc
+            _checker_drop()
+            if attempt + 1 < CHECKER_MAX_ATTEMPTS:
+                time.sleep(0.3 * (attempt + 1))
+    raise last_error
 
 
 def _proxy_checker(path: str):
-    import urllib.request, urllib.error
-    from urllib.parse import quote
-    url = f"{CHECKER_URL}{path}"
+    target = path
     if request.query_string:
         # 入站 query 可能含未转义的非 ASCII（浏览器已转义，但 curl/CLI 可能直传中文），
         # 统一百分号编码；safe 保留 = & 与已存在的 %XX 序列（避免二次编码）。
-        url += "?" + quote(request.query_string.decode(), safe="=&%")
+        target += "?" + quote(request.query_string.decode(), safe="=&%")
     body = request.get_data() if request.method in ("POST", "PUT", "PATCH") else None
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={"Content-Type": request.headers.get("Content-Type", "application/json")},
-        method=request.method,
-    )
-    ctx = _checker_proxy_ssl()
     try:
-        opener = urllib.request.urlopen(req, timeout=30, context=ctx) if ctx else urllib.request.urlopen(req, timeout=30)
-        with opener as resp:
-            return app.response_class(
-                resp.read(), status=resp.status,
-                mimetype=resp.headers.get("Content-Type", "application/json"),
-            )
-    except urllib.error.HTTPError as e:
-        return app.response_class(
-            e.read(), status=e.code,
-            mimetype=e.headers.get("Content-Type", "application/json"),
+        status, content_type, payload = _checker_request(
+            request.method, target, body=body,
+            content_type=request.headers.get("Content-Type", "application/json"),
         )
     except Exception as e:
         return jsonify({"error": f"checker 请求失败: {e}"}), 502
+    return app.response_class(payload, status=status, mimetype=content_type)
 
 
 @app.route("/api/validate_meter", methods=["POST"])
