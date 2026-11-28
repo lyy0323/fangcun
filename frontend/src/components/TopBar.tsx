@@ -287,6 +287,7 @@ function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onE
           </a>
           <p className="font-medium text-[var(--text)] pt-1">更新日志</p>
           <ul className="list-disc pl-4 space-y-1">
+            <li>维护更新 (11-28) — 修参考站「查字」查询超时：五部韵书的音韵地位合并为一次请求，查过的字本地缓存，改字时自动取消旧请求；失败不再误显示「未收录」</li>
             <li>v3.0.3 (11-16) — 导出图片：标题可手动换行、可选择横排（默认竖排），竖排西文按词旋转；导出选项随画板记忆</li>
             <li>v3.0.2 (10-27) — Bugfix：修复组诗上传标题丢失总题及序数重复问题，支持空格与括号连缀</li>
             <li>维护更新 (2026-09-27) — 修复典故、对语、同位查询失败时误显示「无结果」或其他标签结果的问题；查询失败时显示重试提示，快速切换标签时结果保持对应</li>

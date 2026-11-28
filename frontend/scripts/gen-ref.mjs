@@ -1082,9 +1082,14 @@ function buildCharPage() {
   const appJs = `
   <script>
   (function () {
-    // checker 端点统一经本服务 /api 透传（Web→Vercel Flask 代理，Android→本地 5050 Flask 代理），
-    // 与 SPA 一致，使 checker 调用计入后端调用量统计
-    var CHECKER = '/api';
+    // 查字音韵数据在 checker（Vercel 函数）。Web 直连 Vercel 边缘：此前经
+    // write→Vercel rewrite→coco2 shiva→checker 两次跨境，每次都要新建 TLS 握手
+    // （实测建连 1–20s，约一成请求 30s 超时后 502），查字页因此频发超时。
+    // Android 仍走本地 5050 Flask 代理，与旧版一致。
+    var IS_ANDROID = navigator.userAgent.indexOf('FangcunAndroid') >= 0;
+    var CHECKER = IS_ANDROID ? '/api' : 'https://checker.sjtuguoxue.space/api';
+    // 释义在 shiva（只读词库）：Web 直连国内源站，Android 走本地 5050。
+    var SHIVA = IS_ANDROID ? '/api' : 'https://shi.sjtuguoxue.space/__shiva/api';
     var BOOKS = [
       { key: 'ShangguyunShijing', label: '上古诗经韵' },
       { key: 'ShangguyunChuci', label: '上古楚辞韵' },
@@ -1137,35 +1142,92 @@ function buildCharPage() {
       }
       return toneColor(first.tone_type);
     }
+    // ---- 本地缓存：查字数据随发布才更新，同一字重复查询（刷新、来回切换）直接命中 ----
+    var CACHE_KEY = 'fc:ref-char:v1', CACHE_TTL = 7 * 864e5, CACHE_MAX = 80;
+    var cache = (function () {
+      try { return JSON.parse(localStorage.getItem(CACHE_KEY)) || {}; } catch (e) { return {}; }
+    })();
+    function cacheGet(ch) {
+      var e = cache[ch];
+      return e && Date.now() - e.t < CACHE_TTL ? e : null;
+    }
+    function cachePut(ch, lookup, defs) {
+      cache[ch] = { t: Date.now(), lookup: lookup, defs: defs };
+      var keys = Object.keys(cache);
+      if (keys.length > CACHE_MAX) {
+        keys.sort(function (a, b) { return cache[a].t - cache[b].t; });
+        for (var i = 0; i < keys.length - CACHE_MAX; i++) delete cache[keys[i]];
+      }
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch (e) {}
+    }
+    var seq = 0;           // 请求序号：快速改字时丢弃过期响应，旧结果不再覆盖新字
+    var ctrl = null;       // 当前在途查询的 AbortController
+    var renderedChar = ''; // 已渲染的字，避免同一字重复请求
+    function cancelInflight() {
+      seq++;
+      if (ctrl) { ctrl.abort(); ctrl = null; }
+    }
+    function fetchJson(url, signal) {
+      return fetch(url, { signal: signal }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      });
+    }
     async function query() {
       var text = input.value.trim();
       var m = text.match(/[\\u3400-\\u9fff]/);
-      if (!m) { resultEl.innerHTML = '<div class="empty">请输入一个汉字</div>'; return; }
+      if (!m) {
+        cancelInflight();
+        renderedChar = '';
+        resultEl.innerHTML = '<div class="empty">请输入一个汉字</div>';
+        return;
+      }
       var char = m[0];
+      var cached = cacheGet(char);
+      if (cached) {
+        cancelInflight();
+        render(char, cached.lookup, cached.defs);
+        return;
+      }
+      if (char === renderedChar) { cancelInflight(); return; }
+
+      var mySeq = ++seq;
+      if (ctrl) ctrl.abort();
+      var localCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+      ctrl = localCtrl;
+      var signal = localCtrl ? localCtrl.signal : undefined;
+      // 直连后正常 <1s；8s 仍无结果按失败处理，不让页面挂到 30s
+      var abortTimer = setTimeout(function () { if (localCtrl) localCtrl.abort(); }, 8000);
+
       resultEl.innerHTML = '<div class="loading">查询中…</div>';
       try {
-        var jobs = BOOKS.map(function (b) {
-          return fetch(CHECKER + '/char/lookup?char=' + enc(char) + '&book=' + enc(b.key))
-            .then(function (r) { return r.ok ? r.json() : null; })
-            .catch(function () { return null; });
-        });
-        jobs.push(fetch('/api/char/definitions?char=' + enc(char))
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .catch(function () { return null; }));
-        var res = await Promise.all(jobs);
-        render(char, res);
+        // 五部韵书合并为一次请求（checker book=all）；释义失败不连累音韵展示
+        var out = await Promise.all([
+          fetchJson(CHECKER + '/char/lookup?char=' + enc(char) + '&book=all', signal),
+          fetchJson(SHIVA + '/char/definitions?char=' + enc(char), signal)
+            .catch(function () { return null; })
+        ]);
+        clearTimeout(abortTimer);
+        if (mySeq !== seq) return;
+        if (!out[0] || !out[0].books) throw new Error('missing books');
+        render(char, out[0], out[1]);
+        if (out[1]) cachePut(char, out[0], out[1]);
       } catch (e) {
-        resultEl.innerHTML = '<div class="empty">查询失败，请检查网络后重试</div>';
+        clearTimeout(abortTimer);
+        if (mySeq !== seq) return;
+        renderedChar = '';
+        resultEl.innerHTML = '<div class="empty">查询失败，请稍后重试</div>';
       }
     }
-    function render(char, res) {
-      var defs = (res[5] && res[5].definitions) || [];
-      var sgDefs = (res[5] && res[5].sg_definitions) || [];
+    function render(char, lookup, defs) {
+      renderedChar = char;
+      var defsList = (defs && defs.definitions) || [];
+      var sgDefs = (defs && defs.sg_definitions) || [];
       var html = '<div class="char-hero"><span class="big">' + char + '</span></div>';
       // 释义（紧凑直排，无标题）
-      if (defs.length) {
+      if (defsList.length) {
         html += '<div class="def-block">';
-        defs.forEach(function (rd) {
+        defsList.forEach(function (rd) {
           html += '<div class="def-reading"><div class="def-py">' + (rd.py || '') + '</div>';
           rd.defs.forEach(function (d, di) {
             html += '<div class="def-item"><span class="def-no">' + '①②③④⑤⑥⑦⑧⑨⑩'[di] + '</span><span>' + d.d + '</span>';
@@ -1186,9 +1248,8 @@ function buildCharPage() {
       }
       // 音韵地位 · 时间线（上古诗经韵 → 上古楚辞韵 → 平水 → 词林 → 新韵）
       html += '<div class="timeline">';
-      BOOKS.forEach(function (b, bi) {
-        var data = res[bi];
-        var cats = (data && data.rhyme_categories) || [];
+      BOOKS.forEach(function (b) {
+        var cats = (lookup.books && lookup.books[b.key]) || [];
         var href = BOOK_PAGE[b.key] + '?q=' + enc(char);
         // 上古韵：圆点/胶囊统一取韵部色（亮度 ≤55 保证可读）
         var isSG = b.key === 'ShangguyunShijing' || b.key === 'ShangguyunChuci';
