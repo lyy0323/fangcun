@@ -1,0 +1,25 @@
+[Unit]
+Description=Fangcun Checker (coco2 local mirror, used by shiva)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=shiva
+Group=shiva
+WorkingDirectory=/opt/checker/current
+Environment=FANGCUN_CONFIG_DIR=/opt/checker/current/static/config
+ExecStart=/opt/shiva/venv/bin/gunicorn --bind 127.0.0.1:5051 --workers 1 --threads 4 --timeout 60 --access-logfile - --error-logfile - app:app
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# 实测常驻约 190 MiB（词库 JSON 全部载入内存）；上限压住，避免挤掉 shi/shiva
+MemoryHigh=280M
+MemoryMax=420M
+CPUQuota=80%
+
+[Install]
+WantedBy=multi-user.target

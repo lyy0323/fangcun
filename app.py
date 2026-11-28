@@ -365,15 +365,21 @@ def dashboard():
 # 透传路由走 track_api_call 统计（/api/* 且非 /api/_，状态 < 400）。
 
 CHECKER_URL = os.environ.get("CHECKER_URL", "https://checker.sjtuguoxue.space")
-_CHECKER = urlsplit(CHECKER_URL)
+# 主用可以在同机跑一份 checker（127.0.0.1:5051）：跨境链路单次请求 0.4–20s，本机回环 2–3ms。
+# 远端保留为回退端点——本机 checker 不可用时仍能校验，只是慢一点，而不是直接 502。
+CHECKER_FALLBACK_URL = os.environ.get("CHECKER_FALLBACK_URL", "")
+_CHECKER_ENDPOINTS = [urlsplit(u) for u in (CHECKER_URL, CHECKER_FALLBACK_URL) if u]
 
-# 到 checker 的跨境链路：TCP/TLS 建连实测 1–20s（会丢 SYN），而 checker 本身 0.3–1s。
-# 原先每个请求都新建连接，一次握手卡住就等满 30s 再 502；改为按线程复用长连接，
-# 建连用短超时并重试，让偶发丢包变成一次快速重连而不是 30s 超时。
+# 每个端点一条长连接：建连实测 1–20s 且会丢 SYN，并发握手更糟（6 个并发里出现过 24s
+# 和两次 45s 建连失败），而单次请求只要 0.3–1s。所以串行复用 + 短超时重试 + 后台保活，
+# 把建连代价摊到一次，而不是每个请求、每条线程各一次。
 CHECKER_CONNECT_TIMEOUT = float(os.environ.get("CHECKER_CONNECT_TIMEOUT", "5"))
 CHECKER_READ_TIMEOUT = float(os.environ.get("CHECKER_READ_TIMEOUT", "12"))
 CHECKER_MAX_ATTEMPTS = max(1, int(os.environ.get("CHECKER_MAX_ATTEMPTS", "3")))
 CHECKER_IDLE_LIMIT = float(os.environ.get("CHECKER_IDLE_LIMIT", "40"))
+# 保活间隔（秒），0 关闭。开启后启动即预热，之后定时 ping，避免空闲被中间设备回收。
+CHECKER_KEEPALIVE_SECONDS = float(os.environ.get("CHECKER_KEEPALIVE_SECONDS", "0"))
+CHECKER_PING_TARGET = "/api/char/lookup?char=%E4%B8%80&book=Pingshuiyun"
 
 # checker 透传端点：统计归一为 api 来源（后端调用），不计入前端事件/其他来源桶
 CHECKER_PROXY_ROUTES = {
@@ -384,7 +390,6 @@ CHECKER_PROXY_ROUTES = {
 
 _checker_tls = None
 _checker_tls_lock = threading.Lock()
-_checker_local = threading.local()
 
 
 def _checker_ssl_context():
@@ -413,69 +418,125 @@ def _checker_keepalive(sock):
         pass
 
 
-def _checker_drop():
-    conn = getattr(_checker_local, "conn", None)
-    _checker_local.conn = None
-    if conn is not None:
-        try:
-            conn.close()
-        except Exception:
-            pass
+class _CheckerClient:
+    """到 checker 的唯一长连接。
 
+    这条链路的瓶颈是建连而不是带宽：单次请求 0.3–1s，建连却可能 1–20s，并发建连
+    还会互相拖累。所以全局共享一条连接，用锁串行化请求；空闲过久或连接被回收时
+    才重建一次。串行的代价（每次约 0.4s）远小于并发握手的代价（10–40s）。
+    """
 
-def _checker_connection():
-    """取当前线程复用的连接；空闲过久或不存在则重新建连。"""
-    conn = getattr(_checker_local, "conn", None)
-    if conn is not None and time.time() - getattr(_checker_local, "used_at", 0) > CHECKER_IDLE_LIMIT:
-        _checker_drop()
-        conn = None
-    if conn is None:
-        if _CHECKER.scheme == "https":
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._conn = None
+        self._target = None  # 当前连接对应的端点
+        self._used_at = 0.0
+
+    # --- 以下方法调用方需持 self._lock ---
+    def _drop_locked(self):
+        conn = self._conn
+        self._conn = None
+        self._target = None
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _connect_locked(self, endpoint):
+        if endpoint.scheme == "https":
             conn = http.client.HTTPSConnection(
-                _CHECKER.hostname, _CHECKER.port or 443,
+                endpoint.hostname, endpoint.port or 443,
                 timeout=CHECKER_CONNECT_TIMEOUT, context=_checker_ssl_context(),
             )
         else:
             conn = http.client.HTTPConnection(
-                _CHECKER.hostname, _CHECKER.port or 80, timeout=CHECKER_CONNECT_TIMEOUT,
+                endpoint.hostname, endpoint.port or 80, timeout=CHECKER_CONNECT_TIMEOUT,
             )
         conn.connect()
         if conn.sock is not None:
             conn.sock.settimeout(CHECKER_READ_TIMEOUT)
             _checker_keepalive(conn.sock)
-        _checker_local.conn = conn
-    return conn
+        self._target = endpoint
+        return conn
 
+    def _ensure_locked(self, endpoint):
+        if self._conn is not None and (
+            self._target != endpoint or time.time() - self._used_at > CHECKER_IDLE_LIMIT
+        ):
+            self._drop_locked()  # 换端点或空闲过久（多半已被中间设备静默回收）
+        if self._conn is None:
+            self._conn = self._connect_locked(endpoint)
+        return self._conn
 
-def _checker_request(method: str, target: str, body=None, content_type: str = "application/json"):
-    """向 checker 发一次请求。连接复用；建连/读失败则丢弃连接并重试。
+    def _attempt(self, endpoint, method, target, body, headers, attempts):
+        last_error = None
+        for attempt in range(attempts):
+            try:
+                conn = self._ensure_locked(endpoint)
+                conn.request(method, target, body=body, headers=headers)
+                resp = conn.getresponse()
+                payload = resp.read()
+                if resp.will_close:
+                    self._drop_locked()
+                else:
+                    self._used_at = time.time()
+                return resp.status, resp.getheader("Content-Type") or "application/json", payload
+            except Exception as exc:  # 建连/握手/读超时、对端关闭长连接
+                last_error = exc
+                self._drop_locked()
+                if attempt + 1 < attempts:
+                    time.sleep(0.3 * (attempt + 1))
+        raise last_error
 
-    返回 (status, content_type, payload)。重试耗尽后抛出最后一次异常，
-    由调用方转成 502 —— 统计口径不变（只有 <400 的透传请求计入 record_call）。
-    """
-    headers = {
-        "Content-Type": content_type,
-        "Accept": "application/json",
-        "Connection": "keep-alive",
-    }
-    last_error = None
-    for attempt in range(CHECKER_MAX_ATTEMPTS):
+    def request(self, method: str, target: str, body=None, content_type: str = "application/json", attempts=None):
+        """依次尝试主用端点与回退端点，返回 (status, content_type, payload)。
+
+        统计口径不受影响：调用方只在拿到 <400 的响应时才会被 after_request 计入。
+        """
+        headers = {
+            "Content-Type": content_type,
+            "Accept": "application/json",
+            "Connection": "keep-alive",
+        }
+        last_error = None
+        with self._lock:
+            for index, endpoint in enumerate(_CHECKER_ENDPOINTS):
+                # 主用按配置重试；回退端点只试一次，别把延迟叠到浏览器无法容忍
+                tries = max(1, attempts) if attempts is not None else CHECKER_MAX_ATTEMPTS
+                if index > 0:
+                    tries = 1
+                try:
+                    return self._attempt(endpoint, method, target, body, headers, tries)
+                except Exception as exc:
+                    last_error = exc
+        raise last_error
+
+    def warm(self) -> bool:
+        """预热/保活主用端点：失败无妨，下一次再试。"""
+        headers = {"Accept": "application/json", "Connection": "keep-alive"}
         try:
-            conn = _checker_connection()
-            conn.request(method, target, body=body, headers=headers)
-            resp = conn.getresponse()
-            payload = resp.read()
-            if resp.will_close:
-                _checker_drop()
-            else:
-                _checker_local.used_at = time.time()
-            return resp.status, resp.getheader("Content-Type") or "application/json", payload
-        except Exception as exc:  # 建连/握手/读超时、对端关闭连接
-            last_error = exc
-            _checker_drop()
-            if attempt + 1 < CHECKER_MAX_ATTEMPTS:
-                time.sleep(0.3 * (attempt + 1))
-    raise last_error
+            with self._lock:
+                self._attempt(_CHECKER_ENDPOINTS[0], "GET", CHECKER_PING_TARGET, None, headers, 1)
+            return True
+        except Exception:
+            return False
+
+
+_CHECKER_CLIENT = _CheckerClient()
+
+
+def _checker_keepalive_loop(interval: float):
+    while True:
+        _CHECKER_CLIENT.warm()
+        time.sleep(interval)
+
+
+if CHECKER_KEEPALIVE_SECONDS > 0:
+    threading.Thread(
+        target=_checker_keepalive_loop, args=(CHECKER_KEEPALIVE_SECONDS,),
+        name="checker-keepalive", daemon=True,
+    ).start()
 
 
 def _proxy_checker(path: str):
@@ -486,7 +547,7 @@ def _proxy_checker(path: str):
         target += "?" + quote(request.query_string.decode(), safe="=&%")
     body = request.get_data() if request.method in ("POST", "PUT", "PATCH") else None
     try:
-        status, content_type, payload = _checker_request(
+        status, content_type, payload = _CHECKER_CLIENT.request(
             request.method, target, body=body,
             content_type=request.headers.get("Content-Type", "application/json"),
         )

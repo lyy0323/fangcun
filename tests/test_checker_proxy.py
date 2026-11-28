@@ -68,13 +68,14 @@ class _FakeConn:
 @pytest.fixture(autouse=True)
 def _reset_checker_state(monkeypatch):
     """每个用例从干净状态开始：无缓存连接、无 TLS 上下文、重试不退避。"""
-    monkeypatch.setattr(app_module._checker_local, "conn", None, raising=False)
-    monkeypatch.setattr(app_module._checker_local, "used_at", 0, raising=False)
+    monkeypatch.setattr(app_module._CHECKER_CLIENT, "_conn", None, raising=False)
+    monkeypatch.setattr(app_module._CHECKER_CLIENT, "_used_at", 0, raising=False)
+    monkeypatch.setattr(app_module._CHECKER_CLIENT, "_target", None, raising=False)
     monkeypatch.setattr(app_module, "_checker_tls", None, raising=False)
     monkeypatch.setattr(app_module.time, "sleep", lambda *_: None)
     _FakeConn.instances = []
     yield
-    monkeypatch.setattr(app_module._checker_local, "conn", None, raising=False)
+    app_module._CHECKER_CLIENT._drop_locked()
 
 
 def _install_record_call(monkeypatch, captured: dict):
@@ -208,6 +209,29 @@ def test_broken_connection_is_retried_once_then_succeeds(monkeypatch):
     assert resp.status_code == 200
     assert resp.get_json() == {"is_valid": True}
     assert len(_FakeConn.instances) == 2
+    assert captured["recorded"] == [("api", "/api/validate_meter")]
+
+
+def test_falls_back_to_secondary_endpoint(monkeypatch):
+    """主用端点是同机 checker；它挂掉时应回退到远端，而不是直接 502。"""
+    monkeypatch.setattr(app_module, "_CHECKER_ENDPOINTS", [
+        app_module.urlsplit("http://127.0.0.1:5051"),
+        app_module.urlsplit("https://checker.example"),
+    ])
+    captured = {}
+    _install_record_call(monkeypatch, captured)
+    monkeypatch.setattr(
+        app_module.http.client, "HTTPConnection",
+        lambda *a, **kw: _FakeConn(errors=[ConnectionRefusedError("refused")]),
+    )
+    fallback = _FakeConn(responses=[_FakeResp(b'{"is_valid": true}')])
+    monkeypatch.setattr(app_module.http.client, "HTTPSConnection", lambda *a, **kw: fallback)
+
+    resp = app_module.app.test_client().post("/api/validate_meter", json={"poem_text": "x"})
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {"is_valid": True}
+    assert len(fallback.requests) == 1
     assert captured["recorded"] == [("api", "/api/validate_meter")]
 
 
