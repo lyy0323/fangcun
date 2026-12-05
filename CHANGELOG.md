@@ -9,6 +9,7 @@
 - Android 本地代理的 checker 地址改为国内入口（下次打包生效），回退仍是 Vercel。
 - 后台 dashboard 偶发超时：页面原先由 Vercel 上的 Python 函数从内存里发静态 HTML，跨区冷启动实测 4.6s；改为构建时把 `static/dashboard.html`、`static/docs.html` 同步成静态文件由 CDN 直出，页面数据仍直连 coco2。
 - 至此 Web 侧只剩前端静态站本身与 `/download/android` 的签名下载还依赖 Vercel。
+- `checker.sjtuguoxue.space` 的 DNS 由 Vercel CNAME 改指 coco2（A 记录 + Let's Encrypt 证书），已部署出去的旧页面与旧 APK 无需发版即走国内 checker。
 
 ## 维护更新 (2026-11-28)
 
