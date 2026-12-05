@@ -254,12 +254,13 @@
 
   <script>
   (function () {
-    // 查字音韵数据在 checker（Vercel 函数）。Web 直连 Vercel 边缘：此前经
-    // write→Vercel rewrite→coco2 shiva→checker 两次跨境，每次都要新建 TLS 握手
-    // （实测建连 1–20s，约一成请求 30s 超时后 502），查字页因此频发超时。
-    // Android 仍走本地 5050 Flask 代理，与旧版一致。
+    // 查字音韵数据在 checker。Web 走 coco2 的国内入口（Nginx /__checker/ →
+    // 本机 checker，约 0.2s）；Vercel 上的 checker 留作备用——跨境建连实测 1–20s，
+    // 并发握手更差，曾把查字页拖成 30s 超时。
+    // Android 仍走本地 5050 Flask 代理（其 CHECKER_URL 也指向国内入口）。
     var IS_ANDROID = navigator.userAgent.indexOf('FangcunAndroid') >= 0;
-    var CHECKER = IS_ANDROID ? '/api' : 'https://checker.sjtuguoxue.space/api';
+    var CHECKER = IS_ANDROID ? '/api' : 'https://shi.sjtuguoxue.space/__checker/api';
+    var CHECKER_FALLBACK = IS_ANDROID ? '' : 'https://checker.sjtuguoxue.space/api';
     // 释义在 shiva（只读词库）：Web 直连国内源站，Android 走本地 5050。
     var SHIVA = IS_ANDROID ? '/api' : 'https://shi.sjtuguoxue.space/__shiva/api';
     var BOOKS = [
@@ -373,9 +374,14 @@
 
       resultEl.innerHTML = '<div class="loading">查询中…</div>';
       try {
-        // 五部韵书合并为一次请求（checker book=all）；释义失败不连累音韵展示
+        // 五部韵书合并为一次请求（checker book=all）；释义失败不连累音韵展示。
+        // 国内入口失败时再试一次 Vercel 备用，避免 coco2 抖动时整页无可查。
+        var lookupUrl = '/char/lookup?char=' + enc(char) + '&book=all';
         var out = await Promise.all([
-          fetchJson(CHECKER + '/char/lookup?char=' + enc(char) + '&book=all', signal),
+          fetchJson(CHECKER + lookupUrl, signal).catch(function (err) {
+            if (!CHECKER_FALLBACK || (signal && signal.aborted)) throw err;
+            return fetchJson(CHECKER_FALLBACK + lookupUrl, signal);
+          }),
           fetchJson(SHIVA + '/char/definitions?char=' + enc(char), signal)
             .catch(function () { return null; })
         ]);

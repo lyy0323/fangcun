@@ -32,6 +32,7 @@ SHIVA_API_TARGET=http://8.130.215.74 SHIVA_API_HOST=shiva-coco2.internal npm run
 - 应用：`/opt/checker/current` → `/opt/checker/releases/20261128`，代码与 `static/config` 下的 char_dict/rhyme_books/shi_rules/ci_rules/t2s_map 来自 checker 仓库。
 - 服务：checker.service（本目录），127.0.0.1:5051，复用 `/opt/shiva/venv`（依赖相同），单 worker / 4 threads，MemoryHigh=280M、MemoryMax=420M、CPUQuota=80%；实测常驻约 190–215 MiB，峰值约 260 MiB。
 - shiva 配置：`CHECKER_URL=http://127.0.0.1:5051`（主用）+ `CHECKER_FALLBACK_URL=https://checker.sjtuguoxue.space`（本机 checker 不可用时回退，仍计入统计）。`CHECKER_KEEPALIVE_SECONDS=25` 维持长连接保活。
+- 国内入口：`https://shi.sjtuguoxue.space/__checker/api/*`（Nginx `snippets/checker-origin.conf` → 127.0.0.1:5051，gzip）。前端词牌列表与参考站查字直连这里（basic 词牌列表 190 KB → 18 KB、约 0.15s）；Vercel 上的 checker 降为前端备用端点。
 - 更新数据/代码：把 checker 仓库的新版本铺到新 release 目录 `chown -R root:shiva`、目录 0750、文件 0640，切 `current` 软链后 `systemctl restart checker`。**checker 数据变化要两边同步**（Vercel 上的 checker 与 coco2 镜像），否则线上与本地结果不一致。
 - 回滚：`systemctl stop checker` + 把 `CHECKER_URL` 改回远端并重启 shiva。
 

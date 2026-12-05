@@ -42,3 +42,7 @@ Thumbs.db
 
 # Font source files (large, download locally)
 fonts/src/
+
+# 构建期从 shiva static/ 同步的页面（见 frontend/scripts/sync-pages.mjs）
+frontend/public/docs.html
+frontend/public/dashboard.html

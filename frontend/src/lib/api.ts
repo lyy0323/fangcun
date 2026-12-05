@@ -11,8 +11,13 @@ const BASE = IS_ANDROID || IS_LOCAL_DEV
 
 // checker 端点经 shiva 透传，使 checker 调用计入后端调用量统计。
 const CHECKER_BASE = BASE;
-// 词牌列表为静态数据，直连 checker 可避开 coco2 代理偶发的 10s+ 卡顿/30s 502。
-const CHECKER_DIRECT_BASE = 'https://checker.sjtuguoxue.space/api';
+// 需要绕开统计、直连 checker 的静态数据（词牌列表）：走 coco2 的国内入口
+// （Nginx `/__checker/` → 本机 checker），备用仍保留 Vercel 上的 checker。
+// 直连 Vercel 时 basic 列表 190 KB 要 1–2s，函数冷启动时会撞上 10s 超时——
+// 新建画板的词牌选择器卡在「加载中…」即由此而来；国内入口压缩后约 18 KB、0.15s。
+const CHECKER_DIRECT_BASES = IS_LOCAL_DEV
+  ? ['/api']
+  : ['https://shi.sjtuguoxue.space/__checker/api', 'https://checker.sjtuguoxue.space/api'];
 
 // checker 暂不计入 CJK 扩展 A；用占位符保留词谱位置，画板原文不变。
 const normalizePoemTextForChecker = (poemText: string) =>
@@ -87,7 +92,8 @@ export function rhymeList(book: string, tone?: string) {
 // 旧版 checker 会忽略未知参数，仍返回完整列表，因此该参数可安全提前上线。
 const rulesListCache = new Map<string, Promise<RuleListItem[]>>();
 
-const RULES_LIST_TIMEOUT_MS = 10000;
+// 国内入口正常 0.15s；回退端点跨境慢一些，给足时间
+const RULES_LIST_TIMEOUTS_MS = [4000, 10000];
 const RULES_LIST_RETRY_DELAY_MS = 800;
 
 // 直连 checker 后补记一次调用量，保持 dashboard 的 API 口径
@@ -108,14 +114,14 @@ export function rulesList(genre: string, opts?: { basic?: boolean }): Promise<Ru
   const url = `/rules/list?genre=${enc(genre)}${basic ? '&fields=basic' : ''}`;
   const request = (async () => {
     let lastError: unknown;
-    // 后端代理偶尔会卡住 30s 才返回 502：这里主动超时并重试一次，
-    // 避免词牌选择器无限停在「加载中...」。
-    for (let attempt = 0; attempt < 2; attempt++) {
+    // 依次尝试国内入口与 Vercel 备用；每次 10s 超时，避免词牌选择器无限停在
+    // 「加载中...」。正常情况第一次就命中（0.15s）。
+    for (let attempt = 0; attempt < CHECKER_DIRECT_BASES.length; attempt++) {
       if (attempt > 0) await new Promise(resolve => setTimeout(resolve, RULES_LIST_RETRY_DELAY_MS));
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), RULES_LIST_TIMEOUT_MS);
+      const timer = setTimeout(() => controller.abort(), RULES_LIST_TIMEOUTS_MS[attempt] ?? 10000);
       try {
-        const list = await get<RuleListItem[]>(url, CHECKER_DIRECT_BASE, controller.signal);
+        const list = await get<RuleListItem[]>(url, CHECKER_DIRECT_BASES[attempt], controller.signal);
         reportRulesListCall();
         return list;
       } catch (err) {

@@ -19,8 +19,8 @@
     { "src": "/ref/?$", "dest": "/frontend/ref/index.html" },
     { "src": "/ref/(.*)", "dest": "/frontend/ref/$1.html" },
     { "src": "/download/android", "dest": "/api/index.py" },
-    { "src": "/docs", "dest": "/api/index.py" },
-    { "src": "/dashboard", "dest": "/api/index.py" },
+    { "src": "/docs", "dest": "/frontend/docs.html" },
+    { "src": "/dashboard", "dest": "/frontend/dashboard.html" },
     { "src": "/api/(.*)", "dest": "https://shi.sjtuguoxue.space/__shiva/api/$1" },
     { "handle": "filesystem" },
     { "src": "/(.*)", "dest": "/frontend/$1" }
