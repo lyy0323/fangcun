@@ -1,0 +1,26 @@
+[Unit]
+Description=Fangcun Shiva API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=shiva
+Group=shiva
+WorkingDirectory=/opt/shiva/current
+EnvironmentFile=/etc/shiva/shiva.env
+UnsetEnvironment=POSTGRES_URL DATABASE_URL
+ExecStart=/opt/shiva/venv/bin/gunicorn --bind 127.0.0.1:5050 --workers 1 --threads 4 --timeout 60 --access-logfile - --error-logfile - app:app
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/shiva
+MemoryHigh=200M
+MemoryMax=300M
+CPUQuota=100%
+
+[Install]
+WantedBy=multi-user.target

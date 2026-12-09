@@ -1,0 +1,14 @@
+[Unit]
+Description=Back up Shiva SQLite statistics
+After=shiva.service
+
+[Service]
+Type=oneshot
+User=shiva
+Group=shiva
+UMask=0077
+ExecStart=/opt/shiva/venv/bin/python /opt/shiva/current/scripts/backup_stats.py /var/lib/shiva/stats.sqlite3 /var/lib/shiva/backups/latest.sqlite3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/shiva

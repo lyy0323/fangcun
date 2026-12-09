@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Shiva statistics backup
+
+[Timer]
+OnCalendar=*-*-* 04:10:00
+Persistent=true
+Unit=shiva-backup.service
+
+[Install]
+WantedBy=timers.target
