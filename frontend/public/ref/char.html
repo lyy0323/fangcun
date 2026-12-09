@@ -45,6 +45,8 @@
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"单字查询：释义与五部韵书音韵地位","description":"输入一个汉字，同屏查看释义（拼音、说文引文）与平水韵、词林正韵、上古诗经韵、上古楚辞韵（拟音）、中华通韵下的音韵地位。","url":"https://write.sjtuguoxue.space/ref/char"}</script>
 <link rel="icon" type="image/svg+xml" href="/logo.svg" />
 <link rel="stylesheet" href="/fonts/ml/result.css" />
+<script>window.refTrack = window.refTrack || function () {};</script>
+<script src="/ref/ref-track.js?v=1" data-page="char"></script>
 
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -359,6 +361,7 @@
       var cached = cacheGet(char);
       if (cached) {
         cancelInflight();
+        if (char !== renderedChar) refTrack('ref_char_lookup', { book: 'all', ok: 1 });
         render(char, cached.lookup, cached.defs);
         return;
       }
@@ -389,11 +392,13 @@
         if (mySeq !== seq) return;
         if (!out[0] || !out[0].books) throw new Error('missing books');
         render(char, out[0], out[1]);
+        refTrack('ref_char_lookup', { book: 'all', ok: 1 });
         if (out[1]) cachePut(char, out[0], out[1]);
       } catch (e) {
         clearTimeout(abortTimer);
         if (mySeq !== seq) return;
         renderedChar = '';
+        refTrack('ref_char_lookup', { book: 'all', ok: 0 });
         resultEl.innerHTML = '<div class="empty">查询失败，请稍后重试</div>';
       }
     }

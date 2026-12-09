@@ -401,8 +401,114 @@ const SHARED_CSS = `
 
 const SITE_URL = 'https://write.sjtuguoxue.space';
 
+/* ------------------------------- 参考站埋点 ------------------------------- */
+// 由 gen-ref 生成 /ref/ref-track.js：访问、站内跳转、回创作、查字与词谱交互。
+// 事件名必须同步 app.py 的 VALID_EVENTS，否则 /api/_track 返回 400 且前端静默丢弃。
+const TRACK_VERSION = '1';
+
+const TRACK_JS = `/* 自动生成（gen-ref.mjs）：参考站埋点。改这里，不要改 /ref/ref-track.js */
+(function () {
+  var script = document.currentScript;
+  var PAGE = (script && script.getAttribute('data-page')) || 'unknown';
+  var ENDPOINT = '/api/_track';
+  var SOURCE = /FangcunAndroid/i.test(navigator.userAgent) ? 'android' : 'frontend';
+
+  function send(event, props) {
+    try {
+      var body = JSON.stringify({ event: event, props: props || {}, source: SOURCE });
+      if (navigator.sendBeacon) {
+        try {
+          if (navigator.sendBeacon(ENDPOINT, new Blob([body], { type: 'application/json' }))) return;
+        } catch (e) { /* 退回到 fetch */ }
+      }
+      fetch(ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: body,
+        keepalive: true
+      }).catch(function () {});
+    } catch (e) { /* 埋点失败不影响页面 */ }
+  }
+  window.refTrack = send;
+
+  function oncePerSession(key, fn) {
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, '1');
+    } catch (e) { /* 无痕模式/禁用存储：照常记 */ }
+    fn();
+  }
+
+  function pageOf(href) {
+    var m = (href || '').match(/\\/ref\\/([a-z0-9-]+)(?:\\.html)?/i);
+    return m ? m[1] : '';
+  }
+
+  /* 访问：每个标签会话每页记一次，避免刷新与来回切换灌水 */
+  oncePerSession('fc:ref_view:' + PAGE, function () {
+    var from = document.referrer ? document.referrer.split('?')[0] : '';
+    send('ref_view', { page: PAGE, internal: from.indexOf(location.origin) === 0 ? 1 : 0 });
+  });
+
+  document.addEventListener('click', function (e) {
+    var link = e.target && e.target.closest ? e.target.closest('a') : null;
+    if (!link) return;
+    if (link.classList.contains('back') || link.classList.contains('brand')) {
+      send('ref_back_to_app', { page: PAGE, via: link.classList.contains('back') ? 'back' : 'brand' });
+      return;
+    }
+    if (link.classList.contains('write-btn') || link.classList.contains('cta')) {
+      send('ref_back_to_app', { page: PAGE, via: link.classList.contains('write-btn') ? 'write' : 'cta' });
+      return;
+    }
+    var section = (link.getAttribute('href') || '').match(/^#([a-z0-9-]+)$/i);
+    if (section && link.closest('.toc')) {
+      send('ref_tutorial_section', { section: section[1] });
+      return;
+    }
+    var to = pageOf(link.getAttribute('href'));
+    if (to && to !== PAGE) send('ref_nav', { from: PAGE, to: to });
+  }, true);
+
+  /* 词谱搜索：防抖 800ms，只记长度与命中数，不记原始词 */
+  var searchTimer = null;
+  document.addEventListener('input', function (e) {
+    if (!e.target || e.target.id !== 'c-search') return;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () {
+      var q = e.target.value.trim();
+      if (!q) return;
+      send('ref_cipai_search', {
+        q_len: q.length,
+        results: document.querySelectorAll('#c-list .item').length
+      });
+    }, 800);
+  });
+
+  /* 词谱展开：搜索列表（点词牌）与常用词牌 <details> */
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest('.cipai-list .item > button') : null;
+    if (!btn) return;
+    var detail = btn.parentNode ? btn.parentNode.querySelector('.detail') : null;
+    if (detail && detail.style.display !== 'none') return;
+    var nameEl = btn.querySelector('.cname');
+    if (nameEl) send('ref_cipai_open', { cipai: nameEl.textContent });
+  }, true);
+  document.addEventListener('DOMContentLoaded', function () {
+    Array.prototype.forEach.call(document.querySelectorAll('details.cat'), function (d) {
+      d.addEventListener('toggle', function () {
+        if (!d.open) return;
+        var n = d.querySelector('.name');
+        if (n) send('ref_cipai_open', { cipai: n.textContent });
+      });
+    });
+  });
+})();`;
+
 function page({ title, desc, activeTab, content, extraHead = '', canonicalPath, ldType = 'WebPage' }) {
   const canonical = SITE_URL + (canonicalPath || activeTab.replace(/\.html$/, ''));
+  // 参考站埋点用的页面 key：/ref/cipai → cipai；/ref/ → index
+  const pageKey = (canonicalPath || '').replace(/^\/ref\/?/, '').replace(/\.html$/, '') || 'index';
   const ld = { '@context': 'https://schema.org', '@type': ldType, name: title, description: desc, url: canonical };
   const tabsHtml = TABS.map((t) => `<a class="tab${t.href === activeTab ? ' active' : ''}" href="${t.href}">${t.label}</a>`).join('');
   return `<!DOCTYPE html>
@@ -452,6 +558,8 @@ function page({ title, desc, activeTab, content, extraHead = '', canonicalPath, 
 <script type="application/ld+json">${JSON.stringify(ld)}</script>
 <link rel="icon" type="image/svg+xml" href="/logo.svg" />
 <link rel="stylesheet" href="/fonts/ml/result.css" />
+<script>window.refTrack = window.refTrack || function () {};</script>
+<script src="/ref/ref-track.js?v=${TRACK_VERSION}" data-page="${pageKey}"></script>
 ${extraHead}
 <style>${SHARED_CSS}</style>
 </head>
@@ -1187,6 +1295,7 @@ function buildCharPage() {
       var cached = cacheGet(char);
       if (cached) {
         cancelInflight();
+        if (char !== renderedChar) refTrack('ref_char_lookup', { book: 'all', ok: 1 });
         render(char, cached.lookup, cached.defs);
         return;
       }
@@ -1217,11 +1326,13 @@ function buildCharPage() {
         if (mySeq !== seq) return;
         if (!out[0] || !out[0].books) throw new Error('missing books');
         render(char, out[0], out[1]);
+        refTrack('ref_char_lookup', { book: 'all', ok: 1 });
         if (out[1]) cachePut(char, out[0], out[1]);
       } catch (e) {
         clearTimeout(abortTimer);
         if (mySeq !== seq) return;
         renderedChar = '';
+        refTrack('ref_char_lookup', { book: 'all', ok: 0 });
         resultEl.innerHTML = '<div class="empty">查询失败，请稍后重试</div>';
       }
     }
@@ -1513,6 +1624,7 @@ const files = {
   'cipai-data.js': `/* 自动生成：词牌全量数据（精简字段） */\nwindow.CIPAI_DATA=${JSON.stringify(compactAll)};\n`,
   'shi.html': buildShiPage(),
   'tutorial.html': buildTutorialPage(),
+  'ref-track.js': TRACK_JS,
 };
 
 for (const [name, html] of Object.entries(files)) {

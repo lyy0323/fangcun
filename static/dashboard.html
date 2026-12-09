@@ -69,9 +69,15 @@
   .card--purple .card-value { color: var(--purple); }
   .card--orange .card-value { color: var(--orange); }
   .card--pink .card-value { color: #db2777; }
+  .card-delta { margin-top: 0.3rem; display: flex; align-items: baseline; gap: 0.3rem; font-size: 0.72rem; color: var(--text-muted); white-space: nowrap; }
+  .card-delta[hidden] { display: none; }
+  .card-delta .delta-value { font-family: var(--font-mono); font-weight: 600; }
+  .card-delta.is-up .delta-value { color: var(--green); }
+  .card-delta.is-down .delta-value { color: var(--red); }
 
   .section { min-width: 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.25rem; margin-bottom: 1.5rem; box-shadow: var(--shadow); }
   .section-title { font-size: 0.95rem; font-weight: 600; margin-bottom: 1rem; display: flex; align-items: center; gap: 0.5rem; }
+  .section-hint { font-size: 0.7rem; font-weight: 400; color: var(--text-muted); }
 
   .bar-chart { display: flex; flex-direction: column; gap: 0.6rem; }
   .bar-row { display: flex; min-width: 0; align-items: center; gap: 0.75rem; }
@@ -85,14 +91,51 @@
   .color-4 { background: #ec4899; } .color-5 { background: #06b6d4; }
   .color-6 { background: #f59e0b; } .color-7 { background: #8b5cf6; }
 
+  /* Theme cards（导出主题：背景样式 + 名称 + 数量，横向滑动） */
+  .theme-scroll {
+    display: flex; gap: 0.75rem; overflow-x: auto; padding: 0.15rem 0.15rem 0.6rem;
+    scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch;
+  }
+  .theme-scroll::-webkit-scrollbar { height: 6px; }
+  .theme-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  .theme-card { flex: 0 0 auto; width: 92px; scroll-snap-align: start; }
+  .theme-swatch {
+    position: relative; width: 100%; aspect-ratio: 3 / 4; border-radius: 8px;
+    border: 1px solid rgba(15, 23, 42, 0.12); overflow: hidden;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+  /* 等高线：按 drawBlob 的几何用 SVG 复刻（9 层不规则闭合曲线、实心填充，越靠中心越饱和） */
+  .theme-topo-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  /* 复刻导出的构图：右上竖排标题压在 accent 色块上，诗句竖排分列在左下方 */
+  .theme-title-block {
+    position: absolute; top: 13%; right: 11%;
+    width: 9px; padding: 3px 0; border-radius: 1px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .theme-title-text { writing-mode: vertical-rl; font-size: 7px; line-height: 1; letter-spacing: 0.18em; }
+  .theme-poem {
+    position: absolute; left: 14%; bottom: 14%;
+    display: flex; flex-direction: row-reverse; gap: 1.5px;
+  }
+  .theme-poem-col { writing-mode: vertical-rl; font-size: 6px; line-height: 1.08; letter-spacing: 0.1em; opacity: 0.9; }
+  .theme-card-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 0.25rem; margin-top: 0.35rem; }
+  .theme-card-name { font-size: 0.75rem; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .theme-card-count { font-size: 0.7rem; font-family: var(--font-mono); font-weight: 600; color: var(--text-secondary); }
+
+  .detail-route-name { display: block; }
+  .detail-route-raw { display: block; font-family: var(--font-mono); font-size: 0.68rem; color: var(--text-muted); margin-top: 0.1rem; }
+
   /* Bar trend */
   .trend-area { position: relative; }
   .trend-bars { display: flex; align-items: flex-end; gap: 2px; height: 130px; padding: 0 4px; }
-  .trend-bar-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; min-width: 0; }
-  .trend-bar { width: 100%; max-width: 48px; border-radius: 4px 4px 0 0; background: var(--accent); min-height: 2px; cursor: pointer; transition: opacity 0.15s; }
+  .trend-bar-wrap { flex: 1; display: flex; align-items: flex-end; justify-content: center; height: 100%; min-width: 0; }
+  /* 计数标签绝对定位、浮在柱子顶端，不再参与列内布局：
+     否则 100% 的柱子连同标签一起溢出 130px 的列，被 flex-shrink 压回 114px，
+     最高柱就会偏矮，相邻两根高柱几乎等高。 */
+  .trend-bar { position: relative; flex: 0 0 auto; width: 100%; max-width: 48px; border-radius: 4px 4px 0 0; background: var(--accent); min-height: 2px; cursor: pointer; transition: opacity 0.15s; }
   .trend-bar:hover { opacity: 0.75; }
   .trend-bar.today { background: var(--green); }
-  .trend-count { font-size: 0.6rem; font-weight: 600; color: var(--text); margin-bottom: 2px; min-height: 14px; }
+  .trend-count { position: absolute; bottom: calc(100% + 2px); left: 50%; transform: translateX(-50%); font-size: 0.6rem; font-weight: 600; line-height: 1; color: var(--text); white-space: nowrap; pointer-events: none; }
   .trend-axis { display: flex; gap: 2px; padding: 4px 4px 0; border-top: 1px solid var(--border); }
   .trend-axis-label { flex: 1; text-align: center; font-size: 0.6rem; color: var(--text-muted); font-family: var(--font-mono); min-width: 0; overflow: hidden; }
 
@@ -150,6 +193,7 @@
   .page-btn:disabled { opacity: 0.45; cursor: default; }
 
   .grid-2 { display: grid; min-width: 0; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+  .grid-2[hidden] { display: none; }
   @media (max-width: 768px) {
     .header { padding: 0.75rem 1rem; align-items: flex-start; flex-wrap: wrap; gap: 0.6rem; }
     .header h1 { flex-shrink: 0; white-space: nowrap; }
@@ -201,22 +245,27 @@
     <div class="card card--blue">
       <div class="card-label">后端 API 调用</div>
       <div class="card-value" id="rangeApiCalls">-</div>
+      <div class="card-delta" id="rangeApiCallsDelta" hidden></div>
     </div>
     <div class="card card--green">
       <div class="card-label">前端事件</div>
       <div class="card-value" id="rangeEvents">-</div>
+      <div class="card-delta" id="rangeEventsDelta" hidden></div>
     </div>
     <div class="card card--purple">
       <div class="card-label">导出图片次数</div>
       <div class="card-value" id="rangeExportImages">-</div>
+      <div class="card-delta" id="rangeExportImagesDelta" hidden></div>
     </div>
     <div class="card card--orange">
       <div class="card-label">复制文本次数</div>
       <div class="card-value" id="rangeCopyTexts">-</div>
+      <div class="card-delta" id="rangeCopyTextsDelta" hidden></div>
     </div>
     <div class="card card--pink">
       <div class="card-label">上传作品总数</div>
       <div class="card-value" id="rangeUploads">-</div>
+      <div class="card-delta" id="rangeUploadsDelta" hidden></div>
     </div>
   </div>
 
@@ -258,8 +307,29 @@
   </div>
 
   <div class="section">
+    <div class="section-title">格律检测 · 按韵书<span class="section-hint" id="bookHint"></span></div>
+    <div id="bookChart" class="bar-chart"><div class="loading">加载中</div></div>
+  </div>
+
+  <div class="section">
     <div class="section-title">前端事件</div>
     <div id="eventChart" class="bar-chart"><div class="loading">加载中</div></div>
+  </div>
+
+  <div class="grid-2" id="refSections" hidden>
+    <div class="section">
+      <div class="section-title">格律参考站 · 页面<span class="section-hint" id="refViewHint"></span></div>
+      <div id="refViewChart" class="bar-chart"></div>
+    </div>
+    <div class="section">
+      <div class="section-title">格律参考站 · 回创作<span class="section-hint" id="refBackHint"></span></div>
+      <div id="refBackChart" class="bar-chart"></div>
+    </div>
+  </div>
+
+  <div class="section" id="themeSection">
+    <div class="section-title">导出图片 · 主题<span class="section-hint" id="themeHint"></span></div>
+    <div class="theme-scroll" id="themeCards"><div class="loading">加载中</div></div>
   </div>
 
   <div class="grid-2" id="eventBreakdowns"></div>
@@ -307,6 +377,36 @@ function lastNDays(n) {
   return days;
 }
 
+function yesterdayUTC8() {
+  return shiftDay(todayUTC8(), -1);
+}
+
+/** 1 日模式选中的日期（默认昨日）。 */
+function selectedDate() {
+  const picker = document.getElementById('datePicker');
+  return (picker && picker.value) || yesterdayUTC8();
+}
+
+/** 当前区间覆盖的日期（升序）；「全部」返回 null。 */
+function rangeDays() {
+  if (rangeMode === '1d') return [selectedDate()];
+  if (rangeMode === 'all') return null;
+  return lastNDays(parseInt(rangeMode, 10));
+}
+
+/** 紧邻当前区间之前、等长的区间，用于环比。 */
+function previousDaysOf(days) {
+  if (!days || !days.length) return [];
+  const prevEnd = shiftDay(days[0], -1);
+  return calendarDays(shiftDay(prevEnd, -(days.length - 1)), prevEnd);
+}
+
+function rowsForDays(days) {
+  if (!days || !days.length) return [];
+  const set = new Set(days);
+  return allStats.filter(row => set.has(row.date));
+}
+
 function allDates() {
   const s = new Set(allStats.map(r => r.date));
   return [...s].sort();
@@ -343,22 +443,62 @@ async function loadAll() {
 }
 
 function getFilteredStats() {
-  if (rangeMode === '1d') {
-    const d = document.getElementById('datePicker').value || todayUTC8();
-    return allStats.filter(s => s.date === d);
-  }
-  if (rangeMode === 'all') return allStats;
-  const n = parseInt(rangeMode);
-  const days = new Set(lastNDays(n));
-  return allStats.filter(s => days.has(s.date));
+  const days = rangeDays();
+  return days ? rowsForDays(days) : allStats;
 }
 
 function getRangeLabel() {
-  if (rangeMode === '1d') return document.getElementById('datePicker').value || todayUTC8();
+  if (rangeMode === '1d') return selectedDate();
   if (rangeMode === '7d') return '近 7 日';
   if (rangeMode === '30d') return '近 30 日';
   if (rangeMode === '90d') return '近 90 日';
   return '全部时间';
+}
+
+function getCompareLabel() {
+  if (rangeMode === '1d') return '较前一日';
+  if (rangeMode === '7d') return '较前 7 日';
+  if (rangeMode === '30d') return '较前 30 日';
+  if (rangeMode === '90d') return '较前 90 日';
+  return '';
+}
+
+/** 区间汇总：上传按 props.count 累加（组诗按首计），不是事件条数。 */
+function summarize(rows) {
+  const result = { apiCalls: 0, events: 0, exportImages: 0, copyTexts: 0, uploads: 0 };
+  rows.forEach(row => {
+    if (!row.route.startsWith('_event:')) {
+      result.apiCalls += row.call_count;
+      return;
+    }
+    result.events += row.call_count;
+    const { eventName, props } = parseEventProps(row.route);
+    if (eventName === 'export_image') result.exportImages += row.call_count;
+    if (eventName === 'copy_text') result.copyTexts += row.call_count;
+    if (eventName === 'upload_poem') result.uploads += parseInt(props.count, 10) || 0;
+  });
+  return result;
+}
+
+function renderDelta(el, current, previous) {
+  if (!el) return;
+  if (rangeMode === 'all') { el.hidden = true; return; }
+  el.hidden = false;
+  let cls = '';
+  let text;
+  if (!previous) {
+    if (current > 0) { cls = 'is-up'; text = '新增'; }
+    else text = '—';
+  } else {
+    const pct = (current - previous) / previous * 100;
+    if (Math.abs(pct) < 0.05) text = '0.0%';
+    else {
+      text = `${pct > 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%`;
+      cls = pct > 0 ? 'is-up' : 'is-down';
+    }
+  }
+  el.className = `card-delta ${cls}`.trim();
+  el.innerHTML = `<span class="delta-value">${text}</span><span>${getCompareLabel()}</span>`;
 }
 
 function barChart(entries, maxVal, colorOffset) {
@@ -425,7 +565,7 @@ function daysBetween(start, end) {
 }
 
 function selectedDays() {
-  if (rangeMode === '1d') return [document.getElementById('datePicker').value || todayUTC8()];
+  if (rangeMode === '1d') return [selectedDate()];
   if (rangeMode !== 'all') return lastNDays(parseInt(rangeMode));
   return allCalendarDays().filter(day => day >= NORTH_STAR_LAUNCH_DAY);
 }
@@ -495,11 +635,16 @@ function renderNorthStar(days) {
   const plotW = W - PAD_L - PAD_R, plotH = H - PAD_T - PAD_B;
   const maxDaily = Math.max(1, Math.ceil(Math.max(...totals)));
   const maxMa = Math.max(0.1, ...validMaValues);
-  const xAt = index => PAD_L + (days.length === 1 ? plotW / 2 : index / (days.length - 1) * plotW);
   const yAtDaily = value => PAD_T + plotH - value / maxDaily * plotH;
   const yAtMa = value => PAD_T + plotH - value / maxMa * plotH;
   const slotWidth = days.length === 1 ? plotW : plotW / Math.max(days.length - 1, 1);
   const barWidth = Math.max(2, Math.min(24, slotWidth * 0.62));
+  // 柱心内缩半个柱宽：不让首/末柱压住左右两侧的刻度文字
+  const xAt = index => {
+    const firstX = PAD_L + barWidth / 2;
+    const lastX = W - PAD_R - barWidth / 2;
+    return days.length === 1 ? (firstX + lastX) / 2 : firstX + index / (days.length - 1) * (lastX - firstX);
+  };
 
   const grid = [0, 0.25, 0.5, 0.75, 1].map(fraction => {
     const value = maxDaily * fraction;
@@ -582,8 +727,9 @@ function renderBarTrend(days, dailyTotals, maxVal, today) {
     const pct = (dailyTotals[i] / maxVal * 100).toFixed(1);
     const cls = d === today ? 'today' : '';
     return `<div class="trend-bar-wrap">
-      <div class="trend-count">${dailyTotals[i] || ''}</div>
-      <div class="trend-bar ${cls}" style="height: ${Math.max(pct, 2)}%"></div>
+      <div class="trend-bar ${cls}" style="height: ${Math.max(pct, 2)}%">
+        <span class="trend-count">${dailyTotals[i] || ''}</span>
+      </div>
     </div>`;
   }).join('');
   const axis = days.map((d, i) =>
@@ -636,11 +782,20 @@ function renderLineTrend(days, dailyTotals, maxVal, containerWidth) {
 
 const EVENT_LABELS = {
   export_image: '导出图片', copy_image: '复制图片', copy_text: '复制文字', create_board: '新建画板',
-  delete_board: '删除画板', import_poem: '导入作品', import_boards: '导入画板',
+  delete_board: '删除画板', switch_board: '切换画板', import_poem: '导入作品', import_boards: '导入画板',
   export_boards: '导出画板', import_ciyun: '次韵导入', create_folder: '新建文件夹',
-  delete_folder: '删除文件夹', move_board: '移动画板', add_inspiration: '添加灵感',
-  toggle_immersive: '沉浸模式',
+  delete_folder: '删除文件夹', rename_folder: '重命名文件夹', sort_folder: '文件夹排序', move_board: '移动画板',
+  add_inspiration: '添加灵感', toggle_immersive: '沉浸模式',
+  switch_rhyme_book: '切换韵书', select_rhyme_category: '选择韵部',
+  add_section: '新增段落', delete_section: '删除段落', move_section: '移动段落',
+  save_image: '保存图片', long_press_image: '长按图片', switch_theme: '切换主题',
+  fill_date: '填写日期', switch_date_format: '切换日期格式', fill_preface: '填写序', fill_footnote: '填写注', fill_author: '填写作者',
   upload_attempt: '上传尝试', upload_poem: '上传作品',
+  onboarding_show: '新手引导展示', onboarding_done: '新手引导完成', onboarding_skip: '新手引导跳过',
+  open_ref: '打开格律参考',
+  ref_view: '参考站访问', ref_back_to_app: '参考站回创作', ref_nav: '参考站内跳转',
+  ref_char_lookup: '参考站查字', ref_cipai_search: '参考站搜词牌',
+  ref_cipai_open: '参考站看词牌', ref_tutorial_section: '参考站读教程',
 };
 
 // checker 透传端点：统计归一为 api 来源（后端调用），与前端事件埋点分离
@@ -651,27 +806,217 @@ const CHECKER_ROUTES = new Set([
 ]);
 const normSource = (row) => CHECKER_ROUTES.has(row.route) ? 'api' : row.source;
 
+/** 统计用路由归一：把 /api/validate_meter:book=… 合回主路由，避免同一端点被拆成多行。 */
+function baseRoute(route) {
+  return route.split(':')[0];
+}
+
+const BOOK_LABELS = {
+  Pingshuiyun: '平水韵',
+  Cilinzhengyun: '词林正韵',
+  Zhonghua_Tongyun: '中华通韵',
+  ShangguyunShijing: '上古 · 诗经韵',
+  ShangguyunChuci: '上古 · 楚辞韵',
+  Other: '其他',
+};
+
+// 参考站埋点里的 page / via 取值 → 中文
+const REF_PAGE_LABELS = {
+  index: '韵书总览', cilinzhengyun: '词林正韵', 'shangguyun-shijing': '上古诗经韵',
+  'shangguyun-chuci': '上古楚辞韵', zhonghua: '中华通韵', char: '查字',
+  cipai: '词谱', shi: '诗格', tutorial: '教程', 'poetry-tools': '工具对比',
+};
+const REF_VIA_LABELS = { back: '返回按钮', brand: '品牌 Logo', write: '「写」直达', cta: '教程 CTA' };
+
+/** 明细聚合键：埋点按事件名合并，API 按主路由合并（韵书等参数由「参数组合」列体现）。 */
+function detailRouteKey(route) {
+  if (route.startsWith('_event:')) return `_event:${route.split(':')[1] || ''}`;
+  return baseRoute(route);
+}
+
+function detailRouteCell(route) {
+  if (route.startsWith('_event:')) {
+    const name = route.slice('_event:'.length);
+    return `<span class="detail-route-name">${escapeHTML(EVENT_LABELS[name] || name)}</span>
+      <span class="detail-route-raw">${escapeHTML(route)}</span>`;
+  }
+  return `<span class="detail-route-name" style="font-family:var(--font-mono);font-size:0.8rem">${escapeHTML(shortRoute(route))}</span>`;
+}
+
+// 主题预览用的背景参数，提取自 frontend/src/lib/exportImage.ts 的 THEMES
+// （bg / gradient / splitBg / blobs / texture / topoColor / bgImage）。
+// 新增或调整导出主题时需同步这里，否则该主题的卡片会退化成纯底色。
+const THEME_STYLES = {
+  "素白": {"bg":"#FAFAF8","text":"#2C2C2C","accent":"#E8E0D4"},
+  "朱砂": {"bg":"#FDF6F0","text":"#8B2500","accent":"#E8C9A5"},
+  "竹青": {"bg":"#F4F7F0","text":"#3A5F3A","accent":"#D0DBBF"},
+  "藏蓝": {"bg":"#F0F2F7","text":"#2B3A67","accent":"#C8D0E0"},
+  "烟紫": {"bg":"#F5F0F7","text":"#4A3560","accent":"#D4C5E0"},
+  "秋棠": {"bg":"#FBF5EE","text":"#6B4226","accent":"#E8D0B0"},
+  "霜灰": {"bg":"#F2F2F0","text":"#3A3A3A","accent":"#D8D8D2"},
+  "纸感": {"bg":"#F5F0E8","text":"#3A3028","accent":"#D8CEBC","gradient":{"colors":["#FAF7F0","#E8DCC8","#F2E8D4","#EDE0CA"],"angle":155},"texture":"paper"},
+  "大理石": {"bg":"#F5F3F2","text":"#3A3638","accent":"#D8D4D2","gradient":{"colors":["#F8F6F5","#F0EDEB","#F5F2F0","#EDE9E7"],"angle":160},"texture":"speckle"},
+  "薄荷": {"bg":"#F0FAFA","text":"#1A3840","accent":"#BED8D8","gradient":{"colors":["#F4FDFC","#E0F4F2","#E8F8F8","#DCF0F0"],"angle":140}},
+  "晨暮": {"bg":"#F0E8E4","text":"#4A3040","accent":"#D8C8D0","splitBg":{"top":"#F8F0EA","bottom":"#EDE4F0","blend":200}},
+  "琉璃": {"bg":"#F2F0F8","text":"#3A3050","accent":"#D0C8E0","gradient":{"colors":["#E8D8F0","#D8E0F8","#D0F0F0","#E0F0D8","#F0E8D0","#F0D8E0","#E8D8F0"],"angle":150}},
+  "丹霞": {"bg":"#FAF8F6","text":"#3A2030","accent":"#7A2848","topoColor":"#9B4060","titleText":"#F8F0F2"},
+  "碧落": {"bg":"#F6F9FA","text":"#1A3050","accent":"#1A4068","topoColor":"#2A5A8A","titleText":"#F0F4F8"},
+  "苍翠": {"bg":"#F7FAF6","text":"#1A3828","accent":"#1E5A38","topoColor":"#2E7A50","titleText":"#F0F8F2"},
+  "鎏金": {"bg":"#FAF8F4","text":"#3A3018","accent":"#806020","topoColor":"#A07830","titleText":"#FBF6EE"},
+  "青瓷": {"bg":"#E8F0EE","text":"#1A3830","accent":"#3A7868","topoColor":"#5A9A8A","titleText":"#EEF4F2"},
+  "棉花糖": {"bg":"#FDF2F8","text":"#5A4060","accent":"#E8D0E0","blobs":[{"x":-0.1,"y":0.2,"size":0.6,"color":"#F0C0D8"},{"x":1.1,"y":0.5,"size":0.55,"color":"#C0D0F0"},{"x":0.5,"y":-0.2,"size":0.45,"color":"#E8C8F0"}]},
+  "蝶梦": {"bg":"#F0E8F6","text":"#3A2050","accent":"#D0B8E0","blobs":[{"x":-0.15,"y":-0.1,"size":0.65,"color":"#D0B0E8"},{"x":1.15,"y":0.35,"size":0.55,"color":"#C8A0E0"},{"x":0.2,"y":1.1,"size":0.5,"color":"#E0C0F0"},{"x":-0.1,"y":0.6,"size":0.3,"color":"#D8B8E8"}]},
+  "桃源": {"bg":"#FDF0F0","text":"#5A2828","accent":"#E8C0B8","blobs":[{"x":-0.15,"y":0.2,"size":0.6,"color":"#F0C0B8"},{"x":1.1,"y":-0.1,"size":0.55,"color":"#F0D0B8"},{"x":0.8,"y":1.1,"size":0.5,"color":"#E8B8B0"},{"x":1.15,"y":0.7,"size":0.35,"color":"#F0C8C0"}]},
+  "鱼肚白": {"bg":"#FAFBFD","text":"#2E3440","accent":"#D8DCE4","blobs":[{"x":0.3,"y":1.2,"size":0.65,"color":"#D0CAE0"},{"x":1,"y":0.3,"size":0.45,"color":"#D4D0E8"},{"x":0.7,"y":0.6,"size":0.25,"color":"#F0DCC0"}]},
+  "春水": {"bg":"#F4FAF6","text":"#2A4A3A","accent":"#C0D8CC","blobs":[{"x":0.2,"y":0.8,"size":0.6,"color":"#B8DCC8"},{"x":0.9,"y":0.1,"size":0.4,"color":"#C8E8D8"}]},
+  "西湖": {"bg":"#FAF8F5","text":"#3A3030","accent":"#D8A0A8","blobs":[{"x":-0.1,"y":0.5,"size":0.6,"color":"#A8C8A0"},{"x":1,"y":0.7,"size":0.5,"color":"#E8A8B0"},{"x":0.7,"y":-0.05,"size":0.4,"color":"#E0B0B8"}],"titleText":"#6A3040"},
+  "暮山": {"bg":"#F0EEF0","text":"#3A3450","accent":"#C0BAC8","blobs":[{"x":0.15,"y":1.1,"size":0.7,"color":"#C0B8C8"},{"x":0.85,"y":0.4,"size":0.5,"color":"#B8BCC8"},{"x":-0.05,"y":0.1,"size":0.35,"color":"#C8C2CC"}]},
+  "烟雨": {"bg":"#E8EAF0","text":"#2A3040","accent":"#C0C8D4","blobs":[{"x":-0.15,"y":0.15,"size":0.7,"color":"#B0B8C8"},{"x":1.1,"y":0.4,"size":0.6,"color":"#A0AABB"},{"x":0.3,"y":1.15,"size":0.5,"color":"#BCC4D0"},{"x":-0.1,"y":0.85,"size":0.35,"color":"#98A8B8"}]},
+  "残雪": {"bg":"#F0F4F8","text":"#1A2840","accent":"#C0D0E0","blobs":[{"x":-0.1,"y":0.6,"size":0.65,"color":"#C8D8E8"},{"x":1.1,"y":-0.1,"size":0.55,"color":"#D0DDE8"},{"x":0.8,"y":1.1,"size":0.4,"color":"#B8CCE0"}]},
+  "枯藤": {"bg":"#E8E4DE","text":"#4A4038","accent":"#C8C0B0","splitBg":{"top":"#EAE4DA","bottom":"#D0C8BE","blend":300},"blobs":[{"x":-0.1,"y":0.5,"size":0.5,"color":"#D8CCAF"},{"x":1,"y":0.7,"size":0.4,"color":"#D0C0A0"},{"x":0.7,"y":0.1,"size":0.35,"color":"#C8B8A0"}]},
+  "草纸": {"bg":"#F0EDE6","text":"#2C2C2C","accent":"#D8D0C4","bgImage":"/bg/草纸.webp"},
+  "白叶": {"bg":"#F8F8F6","text":"#2C2C2C","accent":"#E0DDD6","bgImage":"/bg/白叶.webp"},
+  "卡纸": {"bg":"#F5F0EA","text":"#3A3530","accent":"#DDD5CA","bgImage":"/bg/卡纸.webp"},
+  "藕纸": {"bg":"#D8C8C0","text":"#4A3038","accent":"#C0A8A0","bgImage":"/bg/藕纸.webp"},
+  "青纹": {"bg":"#8FAEA8","text":"#0A2020","accent":"#5A8880","bgImage":"/bg/青纹.webp"},
+  "樱花": {"bg":"#FDE8EE","text":"#5A2838","accent":"#E8B0C0","bgImage":"/bg/樱花.webp"},
+  "墨荷": {"bg":"#F2EDE6","text":"#2A2A28","accent":"#D0C8B8","bgImage":"/bg/墨荷.webp"},
+  "红梅": {"bg":"#F5F0EA","text":"#3A1818","accent":"#D8C0B0","bgImage":"/bg/红梅.webp"},
+  "巴山": {"bg":"#D0D4D8","text":"#1E2A2A","accent":"#90A0A0","bgImage":"/bg/巴山.webp"},
+  "天净沙": {"bg":"#EDE8E0","text":"#2A2520","accent":"#C8BEB0","bgImage":"/bg/天净沙.webp"},
+  "烟柳": {"bg":"#F0F0E8","text":"#2A3028","accent":"#C8D0B8","bgImage":"/bg/烟柳.webp"},
+  "墨韵": {"bg":"#1A1A1A","text":"#E8E4DF","accent":"#333333"},
+  "极光": {"bg":"#0E1420","text":"#C8E0D0","accent":"#1E3030","gradient":{"colors":["#0C1018","#121828","#0E1822"],"angle":165}},
+  "金乌": {"bg":"#1A1020","text":"#F0E0C8","accent":"#4A1828","gradient":{"colors":["#18122A","#1E1630","#221838","#2A1838","#4A1828","#A04020","#D88030"],"angle":180},"titleText":"#F0D8A0"},
+  "星河": {"bg":"#0E0E1A","text":"#D0C8E0","accent":"#2A2440","blobs":[{"x":0.7,"y":0.15,"size":0.55,"color":"#2A2050"},{"x":0.1,"y":0.7,"size":0.45,"color":"#1A1840"}]},
+  "鹊桥": {"bg":"#0E1028","text":"#D8C0E0","accent":"#2A1840","blobs":[{"x":-0.15,"y":0.15,"size":0.6,"color":"#2A1848"},{"x":1.1,"y":0.55,"size":0.55,"color":"#482040"},{"x":0.7,"y":-0.15,"size":0.4,"color":"#1A1840"},{"x":1.05,"y":1.1,"size":0.35,"color":"#401838"}],"titleText":"#E8C0D8"},
+  "芭蕉": {"bg":"#1A2A1A","text":"#C0D8B0","accent":"#1A3A1A","blobs":[{"x":-0.15,"y":0.1,"size":0.7,"color":"#1A4A28"},{"x":1.1,"y":0.35,"size":0.6,"color":"#285A30"},{"x":0.3,"y":1.15,"size":0.45,"color":"#204A20"}],"titleText":"#C8E0B8"},
+};
+
+
+/** 复刻 exportImage.ts 的 drawBlob / drawTopography：9 层不规则闭合曲线、实心填充。
+ *  坐标直接用画布坐标（1080×1440），卡片是 3:4，viewBox 原样映射。 */
+function topoBlobSVG(color, bg) {
+  const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const [cr, cg, cb] = rgb(color);
+  const [br, bgc, bb] = rgb(bg || '#FAF8F6');
+  const layers = 8;
+  const seeds = [1.3, 2.1, 0.7, 1.9, 3.1, 0.4, 2.7, 1.5, 0.9];
+  const cx = 1080 * 0.92;
+  const cy = 1080 * 0.08;
+  const maxR = 1080 * 0.7;
+  const paths = [];
+
+  for (let i = layers; i >= 0; i--) {
+    const t = i / layers;
+    const r = maxR * (0.45 + t * 0.55);
+    const mix = t * 0.85;
+    const fr = Math.round(cr * (1 - mix) + br * mix);
+    const fg = Math.round(cg * (1 - mix) + bgc * mix);
+    const fb = Math.round(cb * (1 - mix) + bb * mix);
+    const pts = 8;
+    const angles = [];
+    const radii = [];
+    for (let p = 0; p < pts; p++) {
+      const a = (p / pts) * Math.PI * 2;
+      angles.push(a);
+      const wobble = 0.85 + 0.3 * Math.sin(seeds[p % seeds.length] * (i + 1) * 1.7 + p * 0.8);
+      radii.push(r * wobble);
+    }
+    const px = (a, ri) => (cx + Math.cos(a) * ri).toFixed(1);
+    const py = (a, ri) => (cy + Math.sin(a) * ri).toFixed(1);
+    let d = '';
+    for (let p = 0; p <= pts; p++) {
+      const ai = p % pts;
+      if (p === 0) { d += `M${px(angles[ai], radii[ai])},${py(angles[ai], radii[ai])}`; continue; }
+      const prev = (p - 1) % pts;
+      const a1 = angles[prev] + 0.5 / pts * Math.PI * 2;
+      const a2 = angles[ai] - 0.5 / pts * Math.PI * 2;
+      d += `C${px(a1, radii[prev] * 1.05)},${py(a1, radii[prev] * 1.05)} ${px(a2, radii[ai] * 1.05)},${py(a2, radii[ai] * 1.05)} ${px(angles[ai], radii[ai])},${py(angles[ai], radii[ai])}`;
+    }
+    paths.push(`<path d="${d}Z" fill="rgb(${fr},${fg},${fb})"/>`);
+  }
+  return `<svg class="theme-topo-svg" viewBox="0 0 1080 1440" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${paths.join('')}</svg>`;
+}
+
+/** 主题背景 → CSS；图层顺序与 exportImage.ts 一致：blobs > 等高线 > 纹理 > 背景图 > 底色。 */
+function themeBackground(name) {
+  const theme = THEME_STYLES[name];
+  if (!theme) return 'var(--bg)';
+  const layers = [];
+  if (theme.blobs) {
+    // 每个 blob 叠两层椭圆（主体 + 偏移的柔光），避免看成一个规整的圆
+    theme.blobs.forEach(blob => {
+      const x = Math.round(blob.x * 100);
+      const y = Math.round(blob.y * 100);
+      const reach = Math.max(0.25, blob.size) * 100;
+      layers.push(`radial-gradient(ellipse ${Math.round(reach * 1.15)}% ${Math.round(reach * 0.95)}% at ${x}% ${y}%, ${blob.color} 0%, transparent ${Math.round(reach)}%)`);
+      layers.push(`radial-gradient(ellipse ${Math.round(reach * 1.7)}% ${Math.round(reach * 1.25)}% at ${x + 8}% ${y - 6}%, ${blob.color}40 0%, transparent 85%)`);
+    });
+  }
+  // 等高线不在这里画：drawTopography 的实心分层 blob 更接近真实导出，见 topoBlobSVG()
+  // 纸纹/颗粒在 92px 缩略图尺度下本来就看不出颗粒，只用线点去模拟会变成网纹，故不画
+  if (theme.bgImage) layers.push(`url('${theme.bgImage}') center / cover no-repeat`);
+  if (theme.gradient) {
+    layers.push(`linear-gradient(${theme.gradient.angle || 180}deg, ${theme.gradient.colors.join(', ')})`);
+  } else if (theme.splitBg) {
+    const { top, bottom } = theme.splitBg;
+    layers.push(`linear-gradient(${top} 0%, ${top} 20%, ${bottom} 48%, ${bottom} 100%)`);
+  }
+  if (theme.bg) layers.push(theme.bg);
+  return layers.join(', ');
+}
+
+function themeCardHTML(name, count) {
+  const theme = THEME_STYLES[name];
+  const background = themeBackground(name);
+  const titleColor = (theme && (theme.titleText || theme.text)) || 'var(--text)';
+  const textColor = (theme && theme.text) || 'var(--text)';
+  const accent = (theme && theme.accent) || 'rgba(15, 23, 42, 0.18)';
+  const label = name || '未记录';
+  return `<div class="theme-card" title="${escapeHTML(label)} · ${count} 次导出">
+    <div class="theme-swatch" style="background:${background}">
+      ${theme && theme.topoColor ? topoBlobSVG(theme.topoColor, theme.bg) : ''}
+      <span class="theme-title-block" style="background:${accent}">
+        <span class="theme-title-text" style="color:${titleColor}">方寸</span>
+      </span>
+      <span class="theme-poem" style="color:${textColor}">
+        <span class="theme-poem-col">白日依山尽</span>
+        <span class="theme-poem-col">黄河入海流</span>
+        <span class="theme-poem-col">欲穷千里目</span>
+        <span class="theme-poem-col">更上一层楼</span>
+      </span>
+    </div>
+    <div class="theme-card-meta">
+      <span class="theme-card-name">${escapeHTML(label)}</span>
+      <span class="theme-card-count">${count}</span>
+    </div>
+  </div>`;
+}
+
 function render() {
   const today = todayUTC8();
   const filtered = getFilteredStats();
   const label = getRangeLabel();
+  const days = rangeDays();
+  const prevRows = days ? rowsForDays(previousDaysOf(days)) : [];
 
-  // Cards
+  // Cards（含环比：1/7/30/90 日对比前一等长区间，全部不展示）
   const apiRows = filtered.filter(row => !row.route.startsWith('_event:'));
   const frontendEventRows = filtered.filter(row => row.route.startsWith('_event:'));
-  const eventCounts = {};
-  // 上传作品按 props.count 累加（组诗按首计），不是事件条数
-  let uploadTotal = 0;
-  frontendEventRows.forEach(row => {
-    const { eventName, props } = parseEventProps(row.route);
-    eventCounts[eventName] = (eventCounts[eventName] || 0) + row.call_count;
-    if (eventName === 'upload_poem') uploadTotal += parseInt(props.count, 10) || 0;
+  const summary = summarize(filtered);
+  const previous = summarize(prevRows);
+  const cards = [
+    ['rangeApiCalls', summary.apiCalls, previous.apiCalls],
+    ['rangeEvents', summary.events, previous.events],
+    ['rangeExportImages', summary.exportImages, previous.exportImages],
+    ['rangeCopyTexts', summary.copyTexts, previous.copyTexts],
+    ['rangeUploads', summary.uploads, previous.uploads],
+  ];
+  cards.forEach(([id, current, before]) => {
+    document.getElementById(id).textContent = current.toLocaleString();
+    renderDelta(document.getElementById(`${id}Delta`), current, before);
   });
-  document.getElementById('rangeApiCalls').textContent = apiRows.reduce((sum, row) => sum + row.call_count, 0).toLocaleString();
-  document.getElementById('rangeEvents').textContent = frontendEventRows.reduce((sum, row) => sum + row.call_count, 0).toLocaleString();
-  document.getElementById('rangeExportImages').textContent = (eventCounts.export_image || 0).toLocaleString();
-  document.getElementById('rangeCopyTexts').textContent = (eventCounts.copy_text || 0).toLocaleString();
-  document.getElementById('rangeUploads').textContent = uploadTotal.toLocaleString();
 
   // North-star: daily successful take-away actions + their combined MA30.
   renderNorthStar(selectedDays());
@@ -683,22 +1028,22 @@ function render() {
     trendSection.style.display = 'none';
   } else {
     trendSection.style.display = '';
-    const days = rangeMode === 'all' ? allCalendarDays() : lastNDays(parseInt(rangeMode));
-    const dailyTotals = days.map(d => allStats.filter(s => s.date === d).reduce((sum, r) => sum + r.call_count, 0));
+    const trendDays = rangeMode === 'all' ? allCalendarDays() : lastNDays(parseInt(rangeMode));
+    const dailyTotals = trendDays.map(d => allStats.filter(s => s.date === d).reduce((sum, r) => sum + r.call_count, 0));
     const maxDaily = Math.max(...dailyTotals, 1);
 
     if (dailyTotals.every(v => v === 0)) {
       trendEl.innerHTML = '<div class="empty">暂无数据</div>';
     } else if (rangeMode === 'all' || rangeMode === '90d') {
-      trendEl.innerHTML = renderLineTrend(days, dailyTotals, maxDaily, trendEl.clientWidth);
+      trendEl.innerHTML = renderLineTrend(trendDays, dailyTotals, maxDaily, trendEl.clientWidth);
     } else {
-      trendEl.innerHTML = renderBarTrend(days, dailyTotals, maxDaily, today);
+      trendEl.innerHTML = renderBarTrend(trendDays, dailyTotals, maxDaily, today);
     }
   }
 
-  // Route distribution
+  // Route distribution（/api/validate_meter:book=… 并入该路由）
   const routeMap = {};
-  apiRows.forEach(s => { routeMap[s.route] = (routeMap[s.route] || 0) + s.call_count; });
+  apiRows.forEach(s => { const key = baseRoute(s.route); routeMap[key] = (routeMap[key] || 0) + s.call_count; });
   const routeEntries = Object.entries(routeMap).sort((a, b) => b[1] - a[1]);
   document.getElementById('routeChart').innerHTML = barChart(
     routeEntries.map(([r, c]) => [shortRoute(r), c]),
@@ -710,6 +1055,26 @@ function render() {
   filtered.forEach(s => { const src = normSource(s); sourceMap[src] = (sourceMap[src] || 0) + s.call_count; });
   const sourceEntries = Object.entries(sourceMap).sort((a, b) => b[1] - a[1]);
   document.getElementById('sourceChart').innerHTML = barChart(sourceEntries, sourceEntries.length ? sourceEntries[0][1] : 1, 2);
+
+  // 格律检测按韵书下拆
+  const bookMap = {};
+  let unmarkedBook = 0;
+  apiRows.forEach(s => {
+    if (s.route === '/api/validate_meter') { unmarkedBook += s.call_count; return; }
+    const prefix = '/api/validate_meter:book=';
+    if (!s.route.startsWith(prefix)) return;
+    const book = s.route.slice(prefix.length) || 'Other';
+    bookMap[book] = (bookMap[book] || 0) + s.call_count;
+  });
+  const bookEntries = Object.entries(bookMap).sort((a, b) => b[1] - a[1]);
+  const markedBook = bookEntries.reduce((sum, [, count]) => sum + count, 0);
+  const bookHint = document.getElementById('bookHint');
+  bookHint.textContent = markedBook
+    ? `已记录韵书的调用 ${markedBook.toLocaleString()} 次${unmarkedBook ? ` · 旧数据 ${unmarkedBook.toLocaleString()} 次未带参数` : ''}`
+    : '';
+  document.getElementById('bookChart').innerHTML = bookEntries.length
+    ? barChart(bookEntries.map(([book, count]) => [BOOK_LABELS[book] || book, count]), bookEntries[0][1], 1)
+    : '<div class="empty">暂无数据 · 韵书维度自本次上线后开始记录，历史调用无此参数</div>';
 
   // Frontend events (merged)
   const eventNameMap = {};
@@ -739,12 +1104,57 @@ function render() {
     }).join('');
   }
 
+  // 格律参考站（/ref/*）：页面访问与回创作入口
+  const refViewMap = {};
+  const refBackMap = {};
+  frontendEventRows.forEach(row => {
+    const { eventName, props } = parseEventProps(row.route);
+    if (eventName === 'ref_view') {
+      const page = props.page || 'other';
+      refViewMap[page] = (refViewMap[page] || 0) + row.call_count;
+    } else if (eventName === 'ref_back_to_app') {
+      const via = props.via || 'other';
+      refBackMap[via] = (refBackMap[via] || 0) + row.call_count;
+    }
+  });
+  const refViewEntries = Object.entries(refViewMap).sort((a, b) => b[1] - a[1]);
+  const refBackEntries = Object.entries(refBackMap).sort((a, b) => b[1] - a[1]);
+  const refSectionsEl = document.getElementById('refSections');
+  refSectionsEl.hidden = !refViewEntries.length && !refBackEntries.length;
+  if (!refSectionsEl.hidden) {
+    const refViewTotal = refViewEntries.reduce((sum, [, count]) => sum + count, 0);
+    const refBackTotal = refBackEntries.reduce((sum, [, count]) => sum + count, 0);
+    document.getElementById('refViewHint').textContent = refViewTotal ? `共 ${refViewTotal.toLocaleString()} 次访问` : '';
+    document.getElementById('refBackHint').textContent = refBackTotal ? `共 ${refBackTotal.toLocaleString()} 次回创作` : '';
+    document.getElementById('refViewChart').innerHTML = refViewEntries.length
+      ? barChart(refViewEntries.map(([page, count]) => [REF_PAGE_LABELS[page] || page, count]), refViewEntries[0][1], 5)
+      : '<div class="empty">暂无访问</div>';
+    document.getElementById('refBackChart').innerHTML = refBackEntries.length
+      ? barChart(refBackEntries.map(([via, count]) => [REF_VIA_LABELS[via] || via, count]), refBackEntries[0][1], 6)
+      : '<div class="empty">暂无回创作记录</div>';
+  }
+
+  // 导出图片 · 主题卡片
+  const themeCounts = {};
+  (eventPropsMap.export_image || []).forEach(({ props, count }) => {
+    const name = props.theme || '未记录';
+    themeCounts[name] = (themeCounts[name] || 0) + count;
+  });
+  const themeEntries = Object.entries(themeCounts)
+    .sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), 'zh'));
+  const themeCardsEl = document.getElementById('themeCards');
+  themeCardsEl.innerHTML = themeEntries.length
+    ? themeEntries.map(([name, count]) => themeCardHTML(name, count)).join('')
+    : '<div class="empty">暂无导出记录</div>';
+  document.getElementById('themeHint').textContent = themeEntries.length
+    ? `${themeEntries.length} 个主题 · 共 ${themeEntries.reduce((sum, [, count]) => sum + count, 0)} 次导出 · 横向滑动`
+    : '';
+
   // Event breakdowns
   const breakdownsEl = document.getElementById('eventBreakdowns');
   let bHTML = '';
   const bCfg = [
     { event: 'upload_poem', prop: 'author', weightProp: 'count', title: '上传作品 · 作者', fallback: '未记录作者' },
-    { event: 'export_image', prop: 'theme', title: '导出图片 · 主题' },
     { event: 'export_image', prop: 'genre', title: '导出图片 · 体裁', transform: g => g === 'Shi' ? '诗' : g === 'Ci' ? '词' : '自由诗' },
     { event: 'create_board', prop: 'genre', title: '新建画板 · 体裁', transform: g => g === 'Shi' ? '诗' : g === 'Ci' ? '词' : g === 'Free' ? '自由诗' : g },
     { event: 'create_board', prop: 'rule', title: '新建画板 · 规则', transform: (rule, props) => props.genre === 'Ci' ? '词' : rule },
@@ -777,13 +1187,16 @@ function render() {
     paginationEl.hidden = true;
     paginationEl.innerHTML = '';
   } else {
+    // 明细按「聚合路由 + 来源」合并：埋点的参数组合（词牌、作者…）不再各占一行
     const grouped = {};
     filtered.forEach(s => {
-      // checker 透传端点按路由合并各来源，统一显示为 api
       const src = normSource(s);
-      const key = `${s.route}||${src}`;
-      if (!grouped[key]) grouped[key] = { route: s.route, source: src, call_count: 0, last_called_at: '' };
+      const key = `${detailRouteKey(s.route)}||${src}`;
+      if (!grouped[key]) {
+        grouped[key] = { route: detailRouteKey(s.route), source: src, call_count: 0, last_called_at: '', variants: new Set() };
+      }
       grouped[key].call_count += s.call_count;
+      grouped[key].variants.add(s.route);
       if (s.last_called_at > (grouped[key].last_called_at || '')) grouped[key].last_called_at = s.last_called_at;
     });
     const sorted = Object.values(grouped).sort((a, b) => b.call_count - a.call_count || a.route.localeCompare(b.route));
@@ -792,10 +1205,11 @@ function render() {
     const pageStart = (detailPage - 1) * DETAIL_PAGE_SIZE;
     const pageRows = sorted.slice(pageStart, pageStart + DETAIL_PAGE_SIZE);
     detailEl.innerHTML = `<table>
-      <thead><tr><th>路由</th><th>来源</th><th>调用次数</th><th>最后调用</th></tr></thead>
+      <thead><tr><th>路由</th><th>来源</th><th>参数组合</th><th>调用次数</th><th>最后调用</th></tr></thead>
       <tbody>${pageRows.map(s => `<tr>
-        <td style="font-family:var(--font-mono);font-size:0.8rem">${escapeHTML(shortRoute(s.route))}</td>
+        <td>${detailRouteCell(s.route)}</td>
         <td style="font-size:0.8rem">${escapeHTML(s.source)}</td>
+        <td style="color:var(--text-secondary);font-size:0.8rem">${s.variants.size > 1 ? `${s.variants.size} 种` : '—'}</td>
         <td style="font-weight:600">${s.call_count}</td>
         <td style="color:var(--text-secondary);font-size:0.8rem">${escapeHTML(formatTs(s.last_called_at))}</td>
       </tr>`).join('')}</tbody>
@@ -830,8 +1244,12 @@ document.querySelectorAll('.range-btn').forEach(btn => {
     rangeMode = btn.dataset.range;
     detailPage = 1;
     const picker = document.getElementById('datePicker');
-    if (rangeMode === '1d') { picker.classList.remove('hidden'); }
-    else { picker.classList.add('hidden'); }
+    if (rangeMode === '1d') {
+      if (!picker.value) picker.value = yesterdayUTC8();
+      picker.classList.remove('hidden');
+    } else {
+      picker.classList.add('hidden');
+    }
     render();
   });
 });
@@ -848,9 +1266,10 @@ document.querySelectorAll('.north-star-mode-btn').forEach(btn => {
   });
 });
 
-// Init
+// Init（1 日模式默认看昨日，环比为前一日）
 const picker = document.getElementById('datePicker');
-picker.value = todayUTC8();
+picker.value = yesterdayUTC8();
+picker.max = todayUTC8();
 picker.addEventListener('change', () => { detailPage = 1; render(); });
 let dashboardResizeTimer;
 window.addEventListener('resize', () => {

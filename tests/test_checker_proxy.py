@@ -110,7 +110,32 @@ def test_validate_meter_passthrough_and_recorded(monkeypatch):
     assert sent["target"] == "/api/validate_meter"
     assert json.loads(sent["body"])["poem_text"] == "床前明月光"
     assert sent["headers"]["Content-Type"] == "application/json"
-    assert captured["recorded"] == [("api", "/api/validate_meter")]
+    assert captured["recorded"] == [("api", "/api/validate_meter:book=Pingshuiyun")]
+
+
+def test_validate_meter_records_rhyme_book_dimension(monkeypatch):
+    """韵书参数进入统计路由（未知值归 Other），透传给 checker 的 body 保持原样。"""
+    captured = {}
+    _install_record_call(monkeypatch, captured)
+    conn = _FakeConn(responses=[_FakeResp(b'{"is_valid": true}')] * 4)
+    _use_fake_connections(monkeypatch, [conn])
+    client = app_module.app.test_client()
+
+    for payload in (
+        {"poem_text": "x", "rhyme_book_name": "Cilinzhengyun"},
+        {"poem_text": "x", "rhyme_book_name": "Shangguyun"},
+        {"poem_text": "x", "rhyme_book_name": "未知韵书"},
+        {"poem_text": "x"},
+    ):
+        assert client.post("/api/validate_meter", json=payload).status_code == 200
+
+    assert captured["recorded"] == [
+        ("api", "/api/validate_meter:book=Cilinzhengyun"),
+        ("api", "/api/validate_meter:book=ShangguyunShijing"),
+        ("api", "/api/validate_meter:book=Other"),
+        ("api", "/api/validate_meter:book=Pingshuiyun"),
+    ]
+    assert json.loads(conn.requests[-1]["body"]) == {"poem_text": "x"}
 
 
 def test_char_lookup_get_preserves_query_and_recorded(monkeypatch):
@@ -209,7 +234,7 @@ def test_broken_connection_is_retried_once_then_succeeds(monkeypatch):
     assert resp.status_code == 200
     assert resp.get_json() == {"is_valid": True}
     assert len(_FakeConn.instances) == 2
-    assert captured["recorded"] == [("api", "/api/validate_meter")]
+    assert captured["recorded"] == [("api", "/api/validate_meter:book=Pingshuiyun")]
 
 
 def test_falls_back_to_secondary_endpoint(monkeypatch):
@@ -232,7 +257,7 @@ def test_falls_back_to_secondary_endpoint(monkeypatch):
     assert resp.status_code == 200
     assert resp.get_json() == {"is_valid": True}
     assert len(fallback.requests) == 1
-    assert captured["recorded"] == [("api", "/api/validate_meter")]
+    assert captured["recorded"] == [("api", "/api/validate_meter:book=Pingshuiyun")]
 
 
 def test_timeouts_are_bounded_well_under_the_old_30s():

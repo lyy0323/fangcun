@@ -97,9 +97,13 @@ def validate_input():
 
 @app.after_request
 def track_api_call(response):
-    """记录 API 调用统计（可选）"""
+    """记录 API 调用统计（可选）。
+
+    视图可通过 g.stats_route 覆盖统计路由，用于带维度的统计
+    （例如 /api/validate_meter:book=Pingshuiyun），避免同一端点被混在一起。
+    """
     if _STATS_AVAILABLE and request.path.startswith("/api/") and not request.path.startswith("/api/_") and not request.path.startswith("/api/stats/") and response.status_code < 400:
-        _record_call_safely("api", request.path)
+        _record_call_safely("api", getattr(g, "stats_route", None) or request.path)
     return response
 
 
@@ -241,6 +245,10 @@ VALID_EVENTS = {
     'fill_date', 'switch_date_format', 'fill_preface', 'fill_footnote', 'fill_author',
     'upload_attempt', 'upload_poem',
     'onboarding_show', 'onboarding_done', 'onboarding_skip',
+    'open_ref',
+    # 参考站（/ref/*）埋点
+    'ref_view', 'ref_back_to_app', 'ref_nav',
+    'ref_char_lookup', 'ref_cipai_search', 'ref_cipai_open', 'ref_tutorial_section',
 }
 
 @app.route("/api/_ping", methods=["POST"])
@@ -325,6 +333,9 @@ def stats_summary():
         else:
             total_api_calls += count
             short = route.replace("/api/", "", 1) if route.startswith("/api/") else route
+            # 维度后缀（如 validate_meter:book=Pingshuiyun）在汇总里合回主路由，
+            # 保持既有响应结构；逐维度的明细请用 /api/_stats/routes。
+            short = short.split(":", 1)[0]
             api_calls[short] = api_calls.get(short, 0) + count
 
     def _sorted_desc(d):
@@ -386,6 +397,12 @@ CHECKER_PROXY_ROUTES = {
     "/api/validate_meter", "/api/free_rhyme",
     "/api/rhyme/lookup", "/api/rhyme/list",
     "/api/rules/list", "/api/char/lookup",
+}
+
+# 韵书参数（与 /docs 一致）；validate_meter 的调用统计按此维度下拆
+VALID_RHYME_BOOKS = {
+    "Pingshuiyun", "Cilinzhengyun", "Zhonghua_Tongyun",
+    "ShangguyunShijing", "ShangguyunChuci",
 }
 
 _checker_tls = None
@@ -559,6 +576,18 @@ def _proxy_checker(path: str):
 @app.route("/api/validate_meter", methods=["POST"])
 @limiter.exempt
 def proxy_validate_meter():
+    # 统计维度：把韵书参数带进统计路由，dashboard 可据此下拆；
+    # 省略该参数时 checker 按 Pingshuiyun 处理（见 /docs），这里保持一致口径。
+    payload = request.get_json(silent=True)
+    book = payload.get("rhyme_book_name") if isinstance(payload, dict) else None
+    book = str(book or "").strip()
+    if book == "Shangguyun":
+        book = "ShangguyunShijing"
+    if not book:
+        book = "Pingshuiyun"
+    elif book not in VALID_RHYME_BOOKS:
+        book = "Other"
+    g.stats_route = f"/api/validate_meter:book={book}"
     return _proxy_checker("/api/validate_meter")
 
 
