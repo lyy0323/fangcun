@@ -9,11 +9,8 @@ build/
 # Data source files (too large for git, not needed at runtime)
 *_with_metadata.json
 
-# Local database
-data/api_keys.db
-data/*.sqlite3
-data/*.sqlite3-*
-data/*.sqlite3.manifest.json
+# Local database / 本地词库与统计（含运行数据，不入库）
+data/
 
 # Vercel
 .vercel/
@@ -22,6 +19,12 @@ data/*.sqlite3.manifest.json
 # Node / Frontend build
 node_modules/
 frontend/dist/
+
+# 本地临时产物（主题对比工具等）
+.build/
+
+# Android 本地备份目录
+android/backup_*/
 
 # OS
 .DS_Store
