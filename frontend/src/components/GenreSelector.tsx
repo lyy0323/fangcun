@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useBoardContext, createBoard } from '../context/BoardContext';
 import { rulesList, track } from '../lib/api';
-import { SHI_CHAR_COUNTS, type RuleListItem, type Board } from '../lib/types';
+import { SHI_CHAR_COUNTS, PAILV_OPTIONS, PAILV_DEFAULT_COUPLETS, type RuleListItem, type Board } from '../lib/types';
 import { X, ArrowLeft } from 'lucide-react';
 import { ImportPoemModal } from './ImportPoemModal';
 
@@ -36,8 +36,8 @@ export function GenreSelector() {
     }
   }, [step, ciRules.length, reloadNonce]);
 
-  const selectShi = (label: string) => {
-    const charCount = SHI_CHAR_COUNTS[label];
+  const selectShi = (label: string, charCountOverride?: number) => {
+    const charCount = charCountOverride ?? SHI_CHAR_COUNTS[label];
     const board = createBoard('Shi', label, charCount);
     dispatch({ type: 'ADD_BOARD', board });
     track('create_board', { genre: 'Shi', rule: label });
@@ -174,7 +174,7 @@ export function GenreSelector() {
             </div>
           )}
 
-          {/* 第二步(诗): 五律/七律/五绝/七绝 */}
+          {/* 第二步(诗): 五绝/七绝/五律/七律/五排/七排/古体诗 */}
           {step === 'shi' && (
             <div className="grid grid-cols-2 gap-3 py-4">
               {Object.entries(SHI_CHAR_COUNTS).map(([label, count]) => (
@@ -187,8 +187,18 @@ export function GenreSelector() {
                   <span className="text-xs text-[var(--text-muted)]">{count}字</span>
                 </button>
               ))}
+              {PAILV_OPTIONS.map(({ label, defaultChars }) => (
+                <button
+                  key={label}
+                  className="h-16 rounded-xl border-2 border-[var(--border)] hover:border-[var(--accent)] hover:bg-[var(--accent-light)] flex flex-col items-center justify-center transition-all"
+                  onClick={() => selectShi(label, defaultChars)}
+                >
+                  <span className="font-semibold">{label}</span>
+                  <span className="text-xs text-[var(--text-muted)]">默认{PAILV_DEFAULT_COUPLETS}联</span>
+                </button>
+              ))}
               <button
-                className="h-16 rounded-xl border-2 border-dashed border-[var(--border)] hover:border-[var(--accent)] hover:bg-[var(--accent-light)] flex flex-col items-center justify-center transition-all"
+                className="col-span-2 h-14 rounded-xl border-2 border-dashed border-[var(--border)] hover:border-[var(--accent)] hover:bg-[var(--accent-light)] flex flex-col items-center justify-center transition-all"
                 onClick={() => {
                   const board = createBoard('Free', '古体诗', 0, '古体诗');
                   dispatch({ type: 'ADD_BOARD', board });

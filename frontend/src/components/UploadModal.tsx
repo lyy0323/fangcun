@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useBoardContext, useActiveBoard } from '../context/BoardContext';
-import { PLACEHOLDER, resolveAuthor, flattenTitle } from '../lib/types';
+import { PLACEHOLDER, resolveAuthor, flattenTitle, getShiSentenceLen } from '../lib/types';
 import { ensureGregorianDate } from '../lib/dateConvert';
 import { submitPoem, track } from '../lib/api';
 import type { SubmitResult, SubmitData } from '../lib/api';
@@ -24,14 +24,14 @@ interface UploadItem {
 
 function buildSectionContent(
   genre: 'Shi' | 'Ci' | 'Free',
-  sec: { poemChars: string[]; charCount: number; lines?: string[]; punctOverrides?: Record<number, string>; auxMarks?: Record<number, string[]> },
+  sec: { ruleName: string; poemChars: string[]; charCount: number; lines?: string[]; punctOverrides?: Record<number, string>; auxMarks?: Record<number, string[]> },
   validation: ValidationResult | null,
 ): string {
   if (genre === 'Free') return (sec.lines ?? []).filter(l => l.trim()).join('\n');
 
   const chars = sec.poemChars;
   const rhymeSet = new Set(validation?.rhyme_positions ?? []);
-  const sentenceLen = genre === 'Shi' ? (sec.charCount % 7 === 0 ? 7 : 5) : 0;
+  const sentenceLen = genre === 'Shi' ? getShiSentenceLen(sec.ruleName, sec.charCount) : 0;
 
   const getPunct = (gi: number): string => {
     if (sec.punctOverrides && gi in sec.punctOverrides) return sec.punctOverrides[gi];

@@ -5,7 +5,7 @@ import { isMarkdownPaste, parseMarkdownPaste } from '../lib/markdownParse';
 import { useValidation } from '../hooks/useValidation';
 import { usePinEditorFocus } from '../lib/usePinEditorFocus';
 import { GridCell } from './GridCell';
-import { PLACEHOLDER } from '../lib/types';
+import { PLACEHOLDER, PAILV_MIN_COUPLETS, PAILV_MAX_COUPLETS, isPailvRule, getShiSentenceLen } from '../lib/types';
 import { Solar } from 'lunar-javascript';
 import { lunarToGregorian } from '../lib/dateConvert';
 import type { ValidationResult } from '../lib/types';
@@ -46,10 +46,11 @@ interface SegmentLike {
 function computeLines(
   charCount: number,
   genre: 'Shi' | 'Ci' | 'Free',
+  ruleName: string,
   segments?: SegmentLike[],
 ): number[][] {
   if (genre === 'Shi') {
-    const sl = charCount % 7 === 0 ? 7 : 5;
+    const sl = getShiSentenceLen(ruleName, charCount);
     const cl = sl * 2;
     const lines: number[][] = [];
     for (let s = 0; s < charCount; s += cl) {
@@ -323,6 +324,7 @@ export function GridEditor() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [cellSize, setCellSize] = useState(DEFAULT_CELL);
   const [confirmDeleteSection, setConfirmDeleteSection] = useState<number | null>(null);
+  const [confirmDeleteCouplet, setConfirmDeleteCouplet] = useState<number | null>(null);
   const [immersiveHint, setImmersiveHint] = useState<number | null>(null);
   const [inputFocused, setInputFocused] = useState(true);
   // 点击创作区外可聚焦控件时不夺走隐藏输入的焦点（click 照常触发）
@@ -445,6 +447,7 @@ export function GridEditor() {
     // 焦点与光标已解耦：打字时点格子即 focus，浏览时高亮常驻）
     setInputFocused(true);
     setSelectionEnd(null);
+    setConfirmDeleteCouplet(null);
     requestAnimationFrame(() => {
       const gi = target ?? 0;
       const cell = containerRef.current?.querySelector(
@@ -512,12 +515,19 @@ export function GridEditor() {
   const genre = board?.genre ?? 'Shi';
   const charCount = sec?.charCount ?? 0;
   const poemChars = sec?.poemChars ?? [];
-  const sentenceLen = genre === 'Shi' && charCount > 0 ? (charCount % 7 === 0 ? 7 : 5) : 0;
+  const sentenceLen = genre === 'Shi' && charCount > 0 ? getShiSentenceLen(sec?.ruleName ?? '', charCount) : 0;
   const fallbackSegments = genre === 'Ci'
     ? state.validations.find(v => v?.display_segments)?.display_segments
     : undefined;
   const activeValidation = state.validations[si] ?? null;
-  const activeLines = computeLines(charCount, genre, activeValidation?.display_segments ?? fallbackSegments);
+  const activeLines = computeLines(charCount, genre, sec?.ruleName ?? '', activeValidation?.display_segments ?? fallbackSegments);
+
+  // 删联或撤销后防止光标越界
+  useEffect(() => {
+    if (charCount > 0 && cursor >= charCount) {
+      setCursor(charCount - 1);
+    }
+  }, [charCount, cursor]);
 
   // Cell size (adaptive to container width)
   useEffect(() => {
@@ -609,9 +619,27 @@ export function GridEditor() {
 
   const handleInput = () => { if (!composingRef.current) flushInput(); };
 
+  const computeEffectiveCharCount = (startIdx: number, text: string): number => {
+    let slotCount = 0;
+    for (const ch of text) {
+      if (/[\u4e00-\u9fff\u3400-\u4dbf]/.test(ch) || ch === PLACEHOLDER) slotCount++;
+    }
+    let effective = charCount;
+    if (genre === 'Shi' && sec && isPailvRule(sec.ruleName) && sentenceLen > 0) {
+      const needed = startIdx + slotCount;
+      if (needed > effective) {
+        const coupletLen = sentenceLen * 2;
+        const targetCouplets = Math.min(PAILV_MAX_COUPLETS, Math.ceil(needed / coupletLen));
+        effective = Math.max(effective, targetCouplets * coupletLen);
+      }
+    }
+    return effective;
+  };
+
   const handlePaste = (e: React.ClipboardEvent) => {
     const text = e.clipboardData.getData('text/plain');
-    if (text && isMarkdownPaste(text)) {
+    if (!text) return;
+    if (isMarkdownPaste(text)) {
       e.preventDefault();
       try {
         const parsed = parseMarkdownPaste(text);
@@ -621,8 +649,20 @@ export function GridEditor() {
             const ti = containerRef.current?.querySelector('input[placeholder]') as HTMLInputElement | null;
             if (ti) ti.value = parsed.title;
           }
+          return;
         }
-      } catch { /* fall through to default paste */ }
+      } catch { /* fall through to plain paste */ }
+    }
+    e.preventDefault();
+    setSelectionEnd(null);
+    const effectiveCount = computeEffectiveCharCount(cursor, text);
+    let slotCount = 0;
+    for (const ch of text) {
+      if (/[\u4e00-\u9fff\u3400-\u4dbf]/.test(ch) || ch === PLACEHOLDER) slotCount++;
+    }
+    dispatch({ type: 'PASTE_CHARS', startIndex: cursor, text, autoExpand: true });
+    if (effectiveCount > 0) {
+      setCursor(Math.min(cursor + slotCount, effectiveCount - 1));
     }
   };
 
@@ -675,7 +715,7 @@ export function GridEditor() {
           } else if (si > 0) {
             const prevSec = board.sections[si - 1];
             const prevV = state.validations[si - 1] ?? null;
-            const prevLines = computeLines(prevSec.charCount, genre, prevV?.display_segments ?? fallbackSegments);
+            const prevLines = computeLines(prevSec.charCount, genre, prevSec.ruleName, prevV?.display_segments ?? fallbackSegments);
             if (prevLines.length > 0) {
               const lastRow = prevLines[prevLines.length - 1];
               pendingCursorRef.current = lastRow[Math.min(ci, lastRow.length - 1)];
@@ -695,7 +735,7 @@ export function GridEditor() {
           } else if (si < board.sections.length - 1) {
             const nextSec = board.sections[si + 1];
             const nextV = state.validations[si + 1] ?? null;
-            const nextLines = computeLines(nextSec.charCount, genre, nextV?.display_segments ?? fallbackSegments);
+            const nextLines = computeLines(nextSec.charCount, genre, nextSec.ruleName, nextV?.display_segments ?? fallbackSegments);
             if (nextLines.length > 0) {
               pendingCursorRef.current = nextLines[0][Math.min(ci, nextLines[0].length - 1)];
               dispatch({ type: 'SET_ACTIVE_SECTION', sectionIndex: si + 1 });
@@ -738,14 +778,16 @@ export function GridEditor() {
       }
       const body = rest.map(l => l.trim()).filter(Boolean);
       if (body.length > 0) {
-        const chars = body.join('').replace(/[，。、；：？！「」《》""'']/g, '');
-        let cur = cursor;
-        for (const ch of chars) {
-          if (!/[一-鿿㐀-䶿]/.test(ch) || cur >= charCount) continue;
-          dispatch({ type: 'UPDATE_CHAR', index: cur, char: ch });
-          cur++;
+        const raw = body.join('').replace(/[，。、；：？！「」《》""'']/g, '');
+        const effectiveCount = computeEffectiveCharCount(cursor, raw);
+        let slotCount = 0;
+        for (const ch of raw) {
+          if (/[\u4e00-\u9fff\u3400-\u4dbf]/.test(ch)) slotCount++;
         }
-        setCursor(Math.min(cur, charCount - 1));
+        dispatch({ type: 'PASTE_CHARS', startIndex: cursor, text: raw, autoExpand: true, skipPunct: true });
+        if (effectiveCount > 0) {
+          setCursor(Math.min(cursor + slotCount, effectiveCount - 1));
+        }
       }
     }
   };
@@ -753,7 +795,7 @@ export function GridEditor() {
   return (
     <div
       className="w-full relative"
-      onClick={() => { setInputFocused(false); inputRef.current?.blur(); }}
+      onClick={() => { setInputFocused(false); setConfirmDeleteCouplet(null); inputRef.current?.blur(); }}
       ref={containerRef}
     >
       {/* Board title */}
@@ -806,8 +848,11 @@ export function GridEditor() {
       {board.sections.map((section, sectionIdx) => {
         const sV = state.validations[sectionIdx] ?? null;
         const sSegs = sV?.display_segments ?? fallbackSegments;
-        const sLines = computeLines(section.charCount, genre, sSegs);
-        const sSL = genre === 'Shi' ? (section.charCount % 7 === 0 ? 7 : 5) : 0;
+        const sLines = computeLines(section.charCount, genre, section.ruleName, sSegs);
+        const sSL = genre === 'Shi' ? getShiSentenceLen(section.ruleName, section.charCount) : 0;
+        const isPailv = genre === 'Shi' && isPailvRule(section.ruleName);
+        const coupletLen = sSL * 2;
+        const coupletCount = coupletLen > 0 ? Math.floor(section.charCount / coupletLen) : 0;
         const sErrorSet = new Set((sV?.errors ?? []).map(e => e.position));
         const sRhymeSet = new Set(sV?.rhyme_positions ?? []);
         const sColorMap = buildRhymeColorMap(sV);
@@ -972,7 +1017,7 @@ export function GridEditor() {
             {!ciLoading && (
               <div data-section={sectionIdx} className="flex flex-col items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                 {sLines.map((row, li) => (
-                  <div key={li} className="flex justify-center">
+                  <div key={li} className="relative flex justify-center">
                     {row.map((gi, ci) => {
                       return (
                       <div key={gi}
@@ -1066,6 +1111,29 @@ export function GridEditor() {
                       </div>
                       );
                     })}
+                    {isPailv && li === sLines.length - 1 && confirmDeleteCouplet === sectionIdx && (
+                      <div
+                        className="absolute inset-0 rounded-lg backdrop-blur-sm flex items-center justify-center gap-3 z-20"
+                        style={{ backgroundColor: 'color-mix(in srgb, var(--bg-card) 70%, transparent)' }}
+                        onClick={e => e.stopPropagation()}
+                      >
+                        <button
+                          className="px-3 py-1 text-xs rounded-md border border-[var(--grid-empty-border)] text-[var(--text-secondary)] hover:bg-[var(--accent-light)]"
+                          onClick={() => setConfirmDeleteCouplet(null)}
+                        >
+                          取消
+                        </button>
+                        <button
+                          className="px-3 py-1 text-xs rounded-md bg-red-500 text-white hover:bg-red-600"
+                          onClick={() => {
+                            dispatch({ type: 'REMOVE_COUPLET', sectionIndex: sectionIdx });
+                            setConfirmDeleteCouplet(null);
+                          }}
+                        >
+                          删除
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1172,6 +1240,37 @@ export function GridEditor() {
                 {sV.warnings.map((w, i) => (
                   <div key={i} className="text-amber-500">{w.message}</div>
                 ))}
+              </div>
+            )}
+
+            {/* 排律增删联（位于“添加一首”上方） */}
+            {isPailv && !section.immersive && (
+              <div className="flex justify-center gap-2 mt-4" onClick={e => e.stopPropagation()}>
+                <button
+                  className="text-xs text-[var(--text-muted)] hover:text-rose-500 border border-dashed border-[var(--border)] hover:border-rose-400 rounded-lg px-3 py-1 transition-colors disabled:opacity-35 disabled:pointer-events-none"
+                  disabled={coupletCount <= PAILV_MIN_COUPLETS}
+                  onClick={() => {
+                    const lastStart = section.charCount - coupletLen;
+                    const lastHasContent = section.poemChars.slice(lastStart).some(c => c !== PLACEHOLDER);
+                    if (lastHasContent) {
+                      setConfirmDeleteCouplet(sectionIdx);
+                    } else {
+                      dispatch({ type: 'REMOVE_COUPLET', sectionIndex: sectionIdx });
+                    }
+                  }}
+                >
+                  删除一联
+                </button>
+                <button
+                  className="text-xs text-[var(--text-muted)] hover:text-[var(--accent)] border border-dashed border-[var(--border)] hover:border-[var(--accent)] rounded-lg px-3 py-1 transition-colors disabled:opacity-35 disabled:pointer-events-none"
+                  disabled={coupletCount >= PAILV_MAX_COUPLETS}
+                  onClick={() => {
+                    setConfirmDeleteCouplet(null);
+                    dispatch({ type: 'ADD_COUPLET', sectionIndex: sectionIdx });
+                  }}
+                >
+                  添加一联
+                </button>
               </div>
             )}
           </div>

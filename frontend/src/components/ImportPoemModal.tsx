@@ -133,8 +133,14 @@ export function ImportPoemModal({ onClose }: { onClose: () => void }) {
       ruleName = poem.closest_rule;
     } else {
       genre = 'Shi';
-      const shiLabel = Object.entries(SHI_CHAR_COUNTS).find(([, c]) => c === charCount)?.[0];
-      ruleName = shiLabel ?? poem.closest_rule;
+      if (poem.closest_rule.startsWith('五排')) {
+        ruleName = '五排';
+      } else if (poem.closest_rule.startsWith('七排')) {
+        ruleName = '七排';
+      } else {
+        const shiLabel = Object.entries(SHI_CHAR_COUNTS).find(([, c]) => c === charCount)?.[0];
+        ruleName = shiLabel ?? poem.closest_rule;
+      }
     }
 
     const board = createBoard(genre, ruleName, charCount);

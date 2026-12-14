@@ -1,34 +1,180 @@
 import { useRef, useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useBoardContext, useActiveBoard } from '../context/BoardContext';
 import { track } from '../lib/api';
+import { compressInspirationImage, shouldUseLazyAsyncDecode } from '../lib/inspirationImagePerf';
 import type { InspirationCard } from '../lib/types';
-import { Plus, Type, Image as ImageIcon, Clipboard } from 'lucide-react';
+import { Plus, Type, Image as ImageIcon, Clipboard, ZoomIn, ZoomOut } from 'lucide-react';
 
-// --- 图片压缩 ---
-function compressImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const MAX = 1200;
-        let w = img.width, h = img.height;
-        if (w > MAX || h > MAX) {
-          if (w > h) { h = Math.round(h * MAX / w); w = MAX; }
-          else { w = Math.round(w * MAX / h); h = MAX; }
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w; canvas.height = h;
-        const ctx = canvas.getContext('2d')!;
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.7));
-      };
-      img.onerror = reject;
-      img.src = reader.result as string;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 5;
+const clampZoom = (v: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, v));
+
+// --- 全屏图片查看器（支持滚轮/双指/按钮缩放、放大后拖拽、轻点退出） ---
+function ImageLightbox({ src, onClose }: { src: string; onClose: () => void }) {
+  const [scale, setScale] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartRef = useRef<{ dist: number; scale: number } | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const suppressCloseRef = useRef(false);
+  const scaleRef = useRef(scale);
+  const offsetRef = useRef(offset);
+
+  useEffect(() => {
+    scaleRef.current = scale;
+    offsetRef.current = offset;
+  }, [scale, offset]);
+
+  const applyScale = useCallback((nextRaw: number) => {
+    const next = clampZoom(nextRaw);
+    setScale(next);
+    if (next <= 1) setOffset({ x: 0, y: 0 });
+  }, []);
+
+  // 键盘：Esc 退出，+/- 缩放，0 复位
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+      else if (e.key === '+' || e.key === '=') { e.preventDefault(); applyScale(scaleRef.current * 1.25); }
+      else if (e.key === '-') { e.preventDefault(); applyScale(scaleRef.current / 1.25); }
+      else if (e.key === '0') { e.preventDefault(); applyScale(1); }
     };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, applyScale]);
+
+  // 滚轮缩放（非 passive，阻止页面滚动）
+  useEffect(() => {
+    const el = overlayRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      applyScale(scaleRef.current * factor);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [applyScale]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('[data-lightbox-controls]')) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointersRef.current.size === 2) {
+      const pts = Array.from(pointersRef.current.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      pinchStartRef.current = { dist: Math.max(dist, 1), scale: scaleRef.current };
+      dragStartRef.current = null;
+      suppressCloseRef.current = true;
+    } else if (pointersRef.current.size === 1) {
+      dragStartRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        ox: offsetRef.current.x,
+        oy: offsetRef.current.y,
+      };
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointersRef.current.has(e.pointerId)) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointersRef.current.size === 2 && pinchStartRef.current) {
+      const pts = Array.from(pointersRef.current.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      applyScale(pinchStartRef.current.scale * (dist / pinchStartRef.current.dist));
+      suppressCloseRef.current = true;
+      return;
+    }
+
+    if (pointersRef.current.size === 1 && dragStartRef.current) {
+      const dx = e.clientX - dragStartRef.current.x;
+      const dy = e.clientY - dragStartRef.current.y;
+      if (Math.hypot(dx, dy) > 5) {
+        suppressCloseRef.current = true;
+        if (scaleRef.current > 1) {
+          setOffset({ x: dragStartRef.current.ox + dx, y: dragStartRef.current.oy + dy });
+        }
+      }
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchStartRef.current = null;
+    }
+    if (pointersRef.current.size === 0) {
+      dragStartRef.current = null;
+    }
+  };
+
+  const handleOverlayClick = () => {
+    if (suppressCloseRef.current) {
+      suppressCloseRef.current = false;
+      return;
+    }
+    onClose();
+  };
+
+  return createPortal(
+    <div
+      ref={overlayRef}
+      className="fixed inset-0 z-[100] bg-black/85 backdrop-blur-sm flex items-center justify-center select-none touch-none overflow-hidden"
+      style={{ cursor: scale > 1 ? 'grab' : 'zoom-out' }}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onClick={handleOverlayClick}
+    >
+      <img
+        src={src}
+        alt=""
+        draggable={false}
+        className="max-w-[92vw] max-h-[86vh] object-contain pointer-events-none transition-transform duration-75 ease-out"
+        style={{
+          transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
+        }}
+      />
+
+      {/* 底部缩放控件 */}
+      <div
+        data-lightbox-controls
+        className="fixed bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-black/60 text-white/90 text-xs backdrop-blur-md border border-white/15"
+        onClick={e => e.stopPropagation()}
+        onPointerDown={e => e.stopPropagation()}
+      >
+        <button
+          className="w-7 h-7 rounded-full hover:bg-white/15 flex items-center justify-center transition-colors disabled:opacity-35"
+          disabled={scale <= MIN_ZOOM}
+          onClick={() => applyScale(scale / 1.25)}
+          title="缩小"
+        >
+          <ZoomOut size={15} />
+        </button>
+        <button
+          className="px-2 h-7 rounded-full hover:bg-white/15 font-mono tabular-nums min-w-[3.2rem] text-center transition-colors"
+          onClick={() => applyScale(1)}
+          title="重置缩放"
+        >
+          {Math.round(scale * 100)}%
+        </button>
+        <button
+          className="w-7 h-7 rounded-full hover:bg-white/15 flex items-center justify-center transition-colors disabled:opacity-35"
+          disabled={scale >= MAX_ZOOM}
+          onClick={() => applyScale(scale * 1.25)}
+          title="放大"
+        >
+          <ZoomIn size={15} />
+        </button>
+      </div>
+    </div>,
+    document.body,
+  );
 }
 
 export function InspirationBoard() {
@@ -37,7 +183,9 @@ export function InspirationBoard() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const pendingFocusId = useRef<string | null>(null);
+  const lazyAsync = shouldUseLazyAsyncDecode();
 
   // 处理粘贴图片的通用逻辑
   const handleImagePaste = useCallback(async (items: DataTransferItemList) => {
@@ -46,7 +194,7 @@ export function InspirationBoard() {
         const file = item.getAsFile();
         if (!file) continue;
         try {
-          const dataUrl = await compressImage(file);
+          const dataUrl = await compressInspirationImage(file);
           const card: InspirationCard = {
             id: crypto.randomUUID(),
             type: 'image',
@@ -133,7 +281,7 @@ export function InspirationBoard() {
           if (imageType) {
             const blob = await item.getType(imageType);
             const file = new File([blob], 'clipboard.png', { type: imageType });
-            const dataUrl = await compressImage(file);
+            const dataUrl = await compressInspirationImage(file);
             const card: InspirationCard = {
               id: crypto.randomUUID(),
               type: 'image',
@@ -163,7 +311,7 @@ export function InspirationBoard() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const dataUrl = await compressImage(file);
+      const dataUrl = await compressInspirationImage(file);
       const card: InspirationCard = {
         id: crypto.randomUUID(),
         type: 'image',
@@ -204,7 +352,7 @@ export function InspirationBoard() {
             {/* 删除触发按钮 */}
             <button
               className="absolute top-1 right-1 w-5 h-5 rounded-full text-xs text-[var(--text-muted)] hover:text-red-500 hover:bg-red-50 flex items-center justify-center opacity-0 group-hover:opacity-100 touch-show transition-opacity z-10"
-              onClick={() => setConfirmDeleteId(card.id)}
+              onClick={e => { e.stopPropagation(); setConfirmDeleteId(card.id); }}
             >
               ✕
             </button>
@@ -264,7 +412,10 @@ export function InspirationBoard() {
               <img
                 src={card.content}
                 alt=""
-                className="w-full rounded-lg object-cover max-h-48"
+                loading={lazyAsync ? 'lazy' : undefined}
+                decoding={lazyAsync ? 'async' : undefined}
+                onClick={() => setPreviewSrc(card.content)}
+                className="w-full rounded-lg object-cover max-h-48 cursor-zoom-in"
               />
             )}
 
@@ -321,6 +472,11 @@ export function InspirationBoard() {
         )}
         <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleFile} />
       </div>
+
+      {/* 图片全屏预览 */}
+      {previewSrc && (
+        <ImageLightbox src={previewSrc} onClose={() => setPreviewSrc(null)} />
+      )}
     </div>
   );
 }

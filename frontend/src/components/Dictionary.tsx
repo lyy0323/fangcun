@@ -215,6 +215,8 @@ export function Dictionary() {
   }, [term]);
 
   // 典故锚定填充
+  const activeCharCount = board?.sections[state.activeSectionIndex]?.charCount ?? 0;
+  const insertCharFn = state.insertCharFn;
   const handleAllusionClick = useCallback((word: string) => {
     if (lastDictQuery && lastDictCursor !== null && word.includes(lastDictQuery)) {
       // 锚定填充: 将查询字对齐到画布原位置
@@ -223,15 +225,15 @@ export function Dictionary() {
       const chars = [...word];
       for (let i = 0; i < chars.length; i++) {
         const pos = startPos + i;
-        if (pos >= 0 && pos < (board?.sections[0].charCount ?? 0)) {
+        if (pos >= 0 && pos < activeCharCount) {
           dispatch({ type: 'UPDATE_CHAR', index: pos, char: chars[i] });
         }
       }
     } else {
       // fallback: 从光标向后填充
-      state.insertCharFn?.(word, 'forward');
+      insertCharFn?.(word, 'forward');
     }
-  }, [lastDictQuery, lastDictCursor, board?.sections[0].charCount, dispatch, state.insertCharFn]);
+  }, [lastDictQuery, lastDictCursor, activeCharCount, dispatch, insertCharFn]);
 
   const showFilters = effectiveTab === 'head' || effectiveTab === 'tail';
   const [expanded, setExpanded] = useState(true);

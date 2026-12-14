@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useBoardContext, useActiveBoard } from '../context/BoardContext';
-import { PLACEHOLDER, resolveAuthor } from '../lib/types';
+import { PLACEHOLDER, resolveAuthor, getShiSentenceLen } from '../lib/types';
 import type { PoemSection, ValidationResult } from '../lib/types';
 import type { TextAlign } from '../lib/exportImage';
 import {
@@ -64,7 +64,7 @@ function buildSectionLines(genre: 'Shi' | 'Ci' | 'Free', sec: PoemSection, valid
   const chars = sec.poemChars;
   const rhymeSet = new Set(validation?.rhyme_positions ?? []);
   const sentenceLen =
-    genre === 'Shi' ? (sec.charCount % 7 === 0 ? 7 : 5) : 0;
+    genre === 'Shi' ? getShiSentenceLen(sec.ruleName, sec.charCount) : 0;
 
   // Default punctuation (ignores overrides) — used for line-break decisions
   const getDefaultPunct = (gi: number): string => {
@@ -342,11 +342,13 @@ export function ExportPreview({ onClose }: { onClose: () => void }) {
     let maxMinH = 0;
     chunkLines.forEach((cl, ci) => {
       const isLast = ci === chunkLines.length - 1;
+      const firstSec = board.sections[chunks[ci][0]];
       const scc = board.genre === 'Free'
         ? Math.max(...cl.lines.map(l => [...l].length), 1)
-        : board.sections[chunks[ci][0]].charCount;
+        : firstSec.charCount;
       const minH = computeMinHeight({
         title: board.title, lines: cl.lines, charCount: scc, genre: board.genre, theme,
+        sentenceLen: board.genre === 'Shi' ? getShiSentenceLen(firstSec.ruleName, scc) : undefined,
         date: isLast ? date : '',
         preface: ci === 0 ? (metadata.preface || '') : '',
         footnote: isLast ? (metadata.footnote || '') : '',
@@ -443,13 +445,15 @@ export function ExportPreview({ onClose }: { onClose: () => void }) {
       updateState({ phase: 'render', message: '渲染', warning });
       const lastIdx = chunkLines.length - 1;
       const canvases = chunkLines.map((cl, ci) => {
+        const firstSec = board.sections[chunks[ci][0]];
         const charCount = board.genre === 'Free'
           ? Math.max(...cl.lines.map(l => [...l].length), 1)
-          : board.sections[chunks[ci][0]].charCount;
+          : firstSec.charCount;
         return renderToCanvas({
           title: exportTitle,
           lines: cl.lines,
           charCount,
+          sentenceLen: board.genre === 'Shi' ? getShiSentenceLen(firstSec.ruleName, charCount) : undefined,
           genre: board.genre,
           theme,
           fontKey,

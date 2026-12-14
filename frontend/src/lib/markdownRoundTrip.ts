@@ -3,7 +3,7 @@
 // 从 TopBar.tsx / BoardContext.tsx 抽出，供 reducer / 组件调用，且可在 Node 中
 // 直接做往返（导出 → 解析 → 导入）单元验证。
 // ============================================================================
-import { flattenTitle, PLACEHOLDER, resolveAuthor } from './types';
+import { flattenTitle, PLACEHOLDER, resolveAuthor, getShiSentenceLen, isPailvRule, PAILV_MAX_COUPLETS } from './types';
 import type { Board, BoardMetadata, PoemSection, ValidationResult } from './types';
 
 export interface MarkdownPasteSection {
@@ -85,7 +85,7 @@ export function buildBoardMarkdown(
       const validation = validations[idx] ?? null;
       const chars = sec.poemChars;
       const rhymeSet = new Set(validation?.rhyme_positions ?? []);
-      const sentenceLen = b.genre === 'Shi' ? (sec.charCount % 7 === 0 ? 7 : 5) : 0;
+      const sentenceLen = b.genre === 'Shi' ? getShiSentenceLen(sec.ruleName, sec.charCount) : 0;
 
       const getPunct = (gi: number): string => {
         if (sec.punctOverrides && gi in sec.punctOverrides) return sec.punctOverrides[gi];
@@ -217,7 +217,23 @@ export function applyMarkdownImport(board: Board, payload: MarkdownPasteResult):
       const CLOSING_MARKS = new Set(['」', '》', '”', '’']);
       const PUNCT_CHARS = new Set(['，', '。', '、', '；', '：', '？', '！']);
       const allText = ps.lines.join('');
-      const poemChars = [...sec.poemChars];
+      let poemChars = [...sec.poemChars];
+      if (board.genre === 'Shi' && isPailvRule(sec.ruleName)) {
+        let totalSlots = 0;
+        for (const ch of allText) {
+          if (/[一-鿿㐀-䶿]/.test(ch) || ch === '□') totalSlots++;
+        }
+        if (totalSlots > sec.charCount) {
+          const sl = getShiSentenceLen(sec.ruleName, sec.charCount);
+          const coupletLen = sl * 2;
+          const targetCouplets = Math.min(PAILV_MAX_COUPLETS, Math.ceil(totalSlots / coupletLen));
+          const targetCharCount = targetCouplets * coupletLen;
+          if (targetCharCount > sec.charCount) {
+            poemChars = [...poemChars, ...Array(targetCharCount - sec.charCount).fill(PLACEHOLDER)];
+            sec.charCount = targetCharCount;
+          }
+        }
+      }
       const punctOverrides: Record<number, string> = {};
       const auxMarks: Record<number, string[]> = {};
       let pendingOpens: string[] = [];

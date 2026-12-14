@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useBoardContext, useActiveBoard } from '../context/BoardContext';
-import { flattenTitle, PLACEHOLDER } from '../lib/types';
+import { flattenTitle, PLACEHOLDER, getShiSentenceLen } from '../lib/types';
+import { shouldExcludeImagesFromImportExport, stripBoardsImageInspirations } from '../lib/inspirationImagePerf';
 import { Layers, Plus, ClipboardType, Check, Upload, Sun, Moon, Settings, ChevronRight, ChevronDown, X, BookOpen, Library, Lightbulb, SendHorizontal, ExternalLink, Download, FolderUp, ImageDown, ScrollText, FolderPlus, Pencil, FolderInput, ChevronUp, ArrowUpDown, ArrowDown, ArrowUp, ArrowDownAZ, Undo2, Redo2, FileText, Compass } from 'lucide-react';
 import type { Board, SortMode } from '../lib/types';
 import { track } from '../lib/api';
@@ -28,7 +29,7 @@ function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onE
       version: 1,
       app: 'fangcun',
       exportedAt: new Date().toISOString(),
-      boards: state.boards,
+      boards: shouldExcludeImagesFromImportExport() ? stripBoardsImageInspirations(state.boards) : state.boards,
     };
     if (state.folders.length > 0) {
       data.folders = state.folders;
@@ -287,6 +288,7 @@ function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onE
           </a>
           <p className="font-medium text-[var(--text)] pt-1">更新日志</p>
           <ul className="list-disc pl-4 space-y-1">
+            <li>v3.1 (12-14) — 新增排律支持（五排、七排，支持任意 3–200 联动态增删联与粘贴自动扩联）</li>
             <li>维护更新 (11-28) — 修参考站「查字」查询超时：五部韵书的音韵地位合并为一次请求，查过的字本地缓存，改字时自动取消旧请求；失败不再误显示「未收录」</li>
             <li>v3.0.3 (11-16) — 导出图片：标题可手动换行、可选择横排（默认竖排），竖排西文按词旋转；导出选项随画板记忆</li>
             <li>v3.0.2 (10-27) — Bugfix：修复组诗上传标题丢失总题及序数重复问题，支持空格与括号连缀</li>
@@ -719,7 +721,7 @@ export function TopBar() {
       const validation = state.validations[idx] ?? null;
       const chars = sec.poemChars;
       const rhymeSet = new Set(validation?.rhyme_positions ?? []);
-      const sentenceLen = board.genre === 'Shi' ? (sec.charCount % 7 === 0 ? 7 : 5) : 0;
+      const sentenceLen = board.genre === 'Shi' ? getShiSentenceLen(sec.ruleName, sec.charCount) : 0;
 
       if (board.sections.length > 1) {
         if (sec.sectionPreface) parts.push(sec.sectionPreface);

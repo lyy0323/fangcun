@@ -1,4 +1,5 @@
 import type { Board, Folder } from './types';
+import { shouldExcludeImagesFromUndo, stripImageInspirations } from './inspirationImagePerf';
 
 const BOARDS_KEY = 'boards';
 const ACTIVE_KEY = 'active_board_id';
@@ -34,7 +35,9 @@ export function loadBoards(): Board[] {
 }
 
 export function saveBoards(boards: Board[]) {
-  localStorage.setItem(BOARDS_KEY, JSON.stringify(boards));
+  try {
+    localStorage.setItem(BOARDS_KEY, JSON.stringify(boards));
+  } catch { /* 忽略配额超限等存储异常，避免中断编辑 */ }
 }
 
 export function loadActiveBoardId(): string | null {
@@ -64,16 +67,28 @@ const UNDO_PERSIST_LIMIT = 3;
 export function loadUndoStacks(): Record<string, Board[]> {
   try {
     const raw = localStorage.getItem(UNDO_KEY);
-    return raw ? JSON.parse(raw) : {};
+    const parsed: Record<string, Board[]> = raw ? JSON.parse(raw) : {};
+    if (!shouldExcludeImagesFromUndo()) return parsed;
+    const cleaned: Record<string, Board[]> = {};
+    for (const [k, list] of Object.entries(parsed)) {
+      cleaned[k] = list.map(stripImageInspirations);
+    }
+    return cleaned;
   } catch {
     return {};
   }
 }
 
 export function saveUndoStacks(stacks: Record<string, Board[]>) {
+  const excludeImages = shouldExcludeImagesFromUndo();
   const trimmed: Record<string, Board[]> = {};
   for (const [k, v] of Object.entries(stacks)) {
-    if (v.length > 0) trimmed[k] = v.slice(-UNDO_PERSIST_LIMIT);
+    if (v.length > 0) {
+      const sliced = v.slice(-UNDO_PERSIST_LIMIT);
+      trimmed[k] = excludeImages ? sliced.map(stripImageInspirations) : sliced;
+    }
   }
-  localStorage.setItem(UNDO_KEY, JSON.stringify(trimmed));
+  try {
+    localStorage.setItem(UNDO_KEY, JSON.stringify(trimmed));
+  } catch { /* 忽略配额超限等存储异常 */ }
 }

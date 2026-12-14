@@ -149,7 +149,7 @@
 
 <!-- Sidebar -->
 <aside class="sidebar">
-  <div class="sidebar-title">方寸 API <span>v3.0.3</span></div>
+  <div class="sidebar-title">方寸 API <span>v3.1.0</span></div>
   <nav>
     <a class="section-title">概览</a>
     <a href="#rate-limit">限流</a>
@@ -230,7 +230,7 @@
   <tr><td>poem_text</td><td>string</td><td><span class="badge badge-required">必填</span></td><td>诗词文本（标点自动忽略，只提取汉字）</td></tr>
   <tr><td>genre</td><td>string</td><td><span class="badge badge-optional">可选</span></td><td><code>Shi</code>（诗）或 <code>Ci</code>（词），默认 <code>Shi</code></td></tr>
   <tr><td>rhyme_book_name</td><td>string</td><td><span class="badge badge-optional">可选</span></td><td>韵书名，默认 <code>Pingshuiyun</code>。可选：<code>Pingshuiyun</code>（平水韵）、<code>Cilinzhengyun</code>（词林正韵，词用旧韵时务必选此项）、<code>Zhonghua_Tongyun</code>（中华通韵）、<code>ShangguyunShijing</code>（上古诗经韵）、<code>ShangguyunChuci</code>（上古楚辞韵）</td></tr>
-  <tr><td>rule_name</td><td>string</td><td><span class="badge badge-optional">可选</span></td><td>指定规则名（如 <code>沁园春_龙谱_格一</code>），不传则自动匹配</td></tr>
+  <tr><td>rule_name</td><td>string</td><td><span class="badge badge-optional">可选</span></td><td>指定规则名（如 <code>沁园春_龙谱_格一</code>、<code>五律</code>、<code>五排</code>、<code>七排平起首句入韵</code>），不传则自动匹配。排律支持任意 3–200 联（<code>五排</code> 30–2000 字、<code>七排</code> 42–2800 字）</td></tr>
   <tr><td>ensure_longpu</td><td>bool</td><td><span class="badge badge-optional">可选</span></td><td>仅匹配龙谱规则，默认 <code>false</code></td></tr>
   <tr><td>warnings</td><td>string | string[]</td><td><span class="badge badge-optional">可选</span></td><td>重字检测模式，默认 <code>default</code>。可选值见下方</td></tr>
   <tr><td>include_punctuation</td><td>bool</td><td><span class="badge badge-optional">可选</span></td><td>是否检测句读标点，默认 <code>false</code>。为 <code>true</code> 时，<code>poem_text</code> 应带标点，检测器将校验韵(。)、句(，)、读(、)标点是否正确</td></tr>

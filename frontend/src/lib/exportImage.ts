@@ -344,7 +344,7 @@ export function computeMinHeight(data: ExportData): number {
 
   let metaMaxW = META_MAX_W;
   if (genre === 'Shi') {
-    const sentenceLen = charCount % 7 === 0 ? 7 : 5;
+    const sentenceLen = data.sentenceLen ?? (charCount % 7 === 0 ? 7 : 5);
     const charsPerLine = sentenceLen * 2 + 2;
     const letterSpacing = fontSize * 0.12;
     metaMaxW = charsPerLine * fontSize + (charsPerLine - 1) * letterSpacing;
@@ -1225,6 +1225,7 @@ export interface ExportData {
   titleOrientation?: TitleOrientation;
   lines: string[];
   charCount: number;
+  sentenceLen?: number;
   genre: 'Shi' | 'Ci' | 'Free' | 'Free';
   theme: ThemeKey;
   fontKey?: FontKey;
@@ -1250,7 +1251,7 @@ export function renderToCanvas(data: ExportData): HTMLCanvasElement {
   // ---- 元数据折行宽度：诗按正文行宽，词用默认边距 ----
   let metaMaxW = META_MAX_W;
   if (genre === 'Shi') {
-    const sentenceLen = charCount % 7 === 0 ? 7 : 5;
+    const sentenceLen = data.sentenceLen ?? (charCount % 7 === 0 ? 7 : 5);
     const charsPerLine = sentenceLen * 2 + 2; // 一联 + 标点
     const letterSpacing = fontSize * 0.12;
     metaMaxW = charsPerLine * fontSize + (charsPerLine - 1) * letterSpacing;

@@ -1,7 +1,14 @@
-import React, { createContext, useContext, useReducer, useEffect, type Dispatch } from 'react';
+import React, { createContext, useContext, useReducer, useEffect, useRef, type Dispatch } from 'react';
 import type { Board, Folder, SortMode, ValidationResult, BoardMetadata, PoemSection, FreeRhymeResult } from '../lib/types';
-import { PLACEHOLDER } from '../lib/types';
+import { PLACEHOLDER, PAILV_MIN_COUPLETS, PAILV_MAX_COUPLETS, isPailvRule, getShiSentenceLen } from '../lib/types';
 import { applyMarkdownImport } from '../lib/markdownRoundTrip';
+import {
+  shouldExcludeImagesFromUndo,
+  shouldExcludeImagesFromImportExport,
+  shouldDebounceStorage,
+  stripImageInspirations,
+  mergeCurrentImagesIntoBoard,
+} from '../lib/inspirationImagePerf';
 
 export type { MarkdownPasteSection, MarkdownPasteResult } from '../lib/markdownRoundTrip';
 import type { MarkdownPasteResult } from '../lib/markdownRoundTrip';
@@ -86,6 +93,9 @@ export type Action =
   | { type: 'ADD_SECTION' }
   | { type: 'DELETE_SECTION'; sectionIndex: number }
   | { type: 'MOVE_SECTION'; sectionIndex: number; direction: 'up' | 'down' }
+  | { type: 'ADD_COUPLET'; sectionIndex?: number }
+  | { type: 'REMOVE_COUPLET'; sectionIndex?: number }
+  | { type: 'PASTE_CHARS'; startIndex: number; text: string; autoExpand?: boolean; skipPunct?: boolean }
   | { type: 'UPDATE_SECTION_TITLE'; sectionIndex: number; title: string }
   | { type: 'SET_ACTIVE_SECTION'; sectionIndex: number }
   | { type: 'SET_FREE_LINES'; lines: string[] }
@@ -114,10 +124,11 @@ const MAX_UNDO = 20;
 const DEBOUNCE_MS = 500;
 
 const UNDOABLE_ACTIONS = new Set([
-  'UPDATE_CHAR', 'SET_POEM_CHARS', 'SET_FREE_LINES',
+  'UPDATE_CHAR', 'SET_POEM_CHARS', 'SET_FREE_LINES', 'PASTE_CHARS',
   'UPDATE_TITLE', 'UPDATE_SECTION_TITLE',
   'ADD_CANDIDATE', 'REMOVE_CANDIDATE', 'REPLACE_WITH_CANDIDATE',
   'ADD_SECTION', 'DELETE_SECTION', 'MOVE_SECTION',
+  'ADD_COUPLET', 'REMOVE_COUPLET',
   'SET_PUNCT_OVERRIDE', 'TOGGLE_AUX_MARK',
   'UPDATE_METADATA', 'UPDATE_SECTION_META', 'FILL_BOARD_DATE',
   'ADD_INSPIRATION', 'DELETE_INSPIRATION', 'UPDATE_INSPIRATION',
@@ -135,17 +146,28 @@ function updateSection(b: Board, si: number, patch: Partial<PoemSection>): Board
   return { ...b, sections, updatedAt: Date.now() };
 }
 
+function isImageInspirationMutation(action: Action, board: Board): boolean {
+  if (action.type === 'ADD_INSPIRATION') return action.card.type === 'image';
+  if (action.type === 'DELETE_INSPIRATION' || action.type === 'UPDATE_INSPIRATION') {
+    return board.inspirationCards.some(c => c.id === action.cardId && c.type === 'image');
+  }
+  return false;
+}
+
 function reducer(state: AppState, action: Action): AppState {
+  const excludeUndoImages = shouldExcludeImagesFromUndo();
+
   // Undo snapshot: push current board before undoable mutations
   if (UNDOABLE_ACTIONS.has(action.type) && state.activeBoardId) {
     const bid = state.activeBoardId;
     const board = state.boards.find(b => b.id === bid);
-    if (board) {
+    if (board && !(excludeUndoImages && isImageInspirationMutation(action, board))) {
       const now = Date.now();
       const prev = state._undoMeta;
       const same = bid === prev.boardId && action.type === prev.actionType && now - prev.timestamp < DEBOUNCE_MS;
       const past = state.undoStacks[bid] || [];
-      const newPast = same ? past : [...past, board].slice(-MAX_UNDO);
+      const snapshot = excludeUndoImages ? stripImageInspirations(board) : board;
+      const newPast = same ? past : [...past, snapshot].slice(-MAX_UNDO);
       state = {
         ...state,
         undoStacks: { ...state.undoStacks, [bid]: newPast },
@@ -164,10 +186,12 @@ function reducer(state: AppState, action: Action): AppState {
       const current = state.boards.find(b => b.id === bid);
       if (!current) return state;
       const prev = past[past.length - 1];
-      const future = [...(state.redoStacks[bid] || []), current];
+      const restored = excludeUndoImages ? mergeCurrentImagesIntoBoard(prev, current) : prev;
+      const currentSnap = excludeUndoImages ? stripImageInspirations(current) : current;
+      const future = [...(state.redoStacks[bid] || []), currentSnap];
       return {
         ...state,
-        boards: state.boards.map(b => b.id === bid ? prev : b),
+        boards: state.boards.map(b => b.id === bid ? restored : b),
         undoStacks: { ...state.undoStacks, [bid]: past.slice(0, -1) },
         redoStacks: { ...state.redoStacks, [bid]: future },
       };
@@ -180,10 +204,12 @@ function reducer(state: AppState, action: Action): AppState {
       const current = state.boards.find(b => b.id === bid);
       if (!current) return state;
       const next = future[future.length - 1];
-      const past = [...(state.undoStacks[bid] || []), current];
+      const restored = excludeUndoImages ? mergeCurrentImagesIntoBoard(next, current) : next;
+      const currentSnap = excludeUndoImages ? stripImageInspirations(current) : current;
+      const past = [...(state.undoStacks[bid] || []), currentSnap];
       return {
         ...state,
-        boards: state.boards.map(b => b.id === bid ? next : b),
+        boards: state.boards.map(b => b.id === bid ? restored : b),
         undoStacks: { ...state.undoStacks, [bid]: past },
         redoStacks: { ...state.redoStacks, [bid]: future.slice(0, -1) },
       };
@@ -387,9 +413,11 @@ function reducer(state: AppState, action: Action): AppState {
       }
 
       const allFolderIds = new Set(folders.map(f => f.id));
-      const boards = [...state.boards, ...newBoards.map(b =>
-        b.folderId && !allFolderIds.has(b.folderId) ? { ...b, folderId: undefined } : b,
-      )];
+      const stripImportImages = shouldExcludeImagesFromImportExport();
+      const boards = [...state.boards, ...newBoards.map(b => {
+        const cleaned = stripImportImages ? stripImageInspirations(b) : b;
+        return cleaned.folderId && !allFolderIds.has(cleaned.folderId) ? { ...cleaned, folderId: undefined } : cleaned;
+      })];
 
       if (newBoards.length === 0 && folders === state.folders) return state;
       return { ...state, boards, folders };
@@ -439,6 +467,113 @@ function reducer(state: AppState, action: Action): AppState {
       [validations[from], validations[to]] = [validations[to], validations[from]];
       const newSi = state.activeSectionIndex === from ? to : state.activeSectionIndex === to ? from : state.activeSectionIndex;
       return { ...state, boards, validations, activeSectionIndex: newSi };
+    }
+    case 'ADD_COUPLET': {
+      const si = action.sectionIndex ?? state.activeSectionIndex;
+      const boards = state.boards.map(b => {
+        if (b.id !== state.activeBoardId || b.genre !== 'Shi') return b;
+        const sec = b.sections[si];
+        if (!sec || !isPailvRule(sec.ruleName)) return b;
+        const sl = getShiSentenceLen(sec.ruleName, sec.charCount);
+        const coupletLen = sl * 2;
+        const couplets = Math.floor(sec.charCount / coupletLen);
+        if (couplets >= PAILV_MAX_COUPLETS) return b;
+        const charCount = sec.charCount + coupletLen;
+        const poemChars = [...sec.poemChars, ...Array(coupletLen).fill(PLACEHOLDER)];
+        return updateSection(b, si, { charCount, poemChars });
+      });
+      return { ...state, boards };
+    }
+    case 'REMOVE_COUPLET': {
+      const si = action.sectionIndex ?? state.activeSectionIndex;
+      const boards = state.boards.map(b => {
+        if (b.id !== state.activeBoardId || b.genre !== 'Shi') return b;
+        const sec = b.sections[si];
+        if (!sec || !isPailvRule(sec.ruleName)) return b;
+        const sl = getShiSentenceLen(sec.ruleName, sec.charCount);
+        const coupletLen = sl * 2;
+        const couplets = Math.floor(sec.charCount / coupletLen);
+        if (couplets <= PAILV_MIN_COUPLETS) return b;
+        const charCount = sec.charCount - coupletLen;
+        const poemChars = sec.poemChars.slice(0, charCount);
+        const candidatesMap: Record<number, string[]> = {};
+        for (const [k, v] of Object.entries(sec.candidatesMap)) {
+          if (Number(k) < charCount) candidatesMap[Number(k)] = v;
+        }
+        let punctOverrides = sec.punctOverrides;
+        if (punctOverrides) {
+          const nextPunct: Record<number, string> = {};
+          for (const [k, v] of Object.entries(punctOverrides)) {
+            if (Number(k) < charCount) nextPunct[Number(k)] = v;
+          }
+          punctOverrides = Object.keys(nextPunct).length > 0 ? nextPunct : undefined;
+        }
+        let auxMarks = sec.auxMarks;
+        if (auxMarks) {
+          const nextAux: Record<number, string[]> = {};
+          for (const [k, v] of Object.entries(auxMarks)) {
+            if (Number(k) < charCount) nextAux[Number(k)] = v;
+          }
+          auxMarks = Object.keys(nextAux).length > 0 ? nextAux : undefined;
+        }
+        return updateSection(b, si, { charCount, poemChars, candidatesMap, punctOverrides, auxMarks });
+      });
+      return { ...state, boards };
+    }
+    case 'PASTE_CHARS': {
+      const si = state.activeSectionIndex;
+      const boards = state.boards.map(b => {
+        if (b.id !== state.activeBoardId || b.genre === 'Free') return b;
+        const sec = b.sections[si];
+        if (!sec) return b;
+        let charCount = sec.charCount;
+        let poemChars = [...sec.poemChars];
+        const punctOverrides = { ...(sec.punctOverrides ?? {}) };
+
+        if (action.autoExpand && b.genre === 'Shi' && isPailvRule(sec.ruleName)) {
+          let slotCount = 0;
+          for (const ch of action.text) {
+            if (/[\u4e00-\u9fff\u3400-\u4dbf]/.test(ch) || ch === PLACEHOLDER) slotCount++;
+          }
+          const needed = action.startIndex + slotCount;
+          if (needed > charCount) {
+            const sl = getShiSentenceLen(sec.ruleName, charCount);
+            const coupletLen = sl * 2;
+            const targetCouplets = Math.min(PAILV_MAX_COUPLETS, Math.ceil(needed / coupletLen));
+            const targetCharCount = targetCouplets * coupletLen;
+            if (targetCharCount > charCount) {
+              poemChars = [...poemChars, ...Array(targetCharCount - charCount).fill(PLACEHOLDER)];
+              charCount = targetCharCount;
+            }
+          }
+        }
+
+        let cur = action.startIndex;
+        let lastCharIdx = -1;
+        for (const ch of action.text) {
+          if (/[\u4e00-\u9fff\u3400-\u4dbf]/.test(ch)) {
+            if (cur < charCount) {
+              poemChars[cur] = ch;
+              lastCharIdx = cur;
+              cur++;
+            }
+          } else if (ch === PLACEHOLDER) {
+            if (cur < charCount) {
+              lastCharIdx = -1;
+              cur++;
+            }
+          } else if (!action.skipPunct && /[，。、；：？！]/.test(ch) && lastCharIdx >= 0) {
+            punctOverrides[lastCharIdx] = ch;
+          }
+        }
+
+        return updateSection(b, si, {
+          charCount,
+          poemChars,
+          punctOverrides: Object.keys(punctOverrides).length > 0 ? punctOverrides : undefined,
+        });
+      });
+      return { ...state, boards };
     }
     case 'UPDATE_SECTION_TITLE': {
       const boards = state.boards.map(b =>
@@ -608,10 +743,24 @@ const Ctx = createContext<{ state: AppState; dispatch: Dispatch<Action>; canUndo
 
 export function BoardProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
+  const latestBoardsRef = useRef(state.boards);
+  const latestUndoRef = useRef(state.undoStacks);
+  const boardsDirtyRef = useRef(false);
+  const undoDirtyRef = useRef(false);
 
-  // 同步 localStorage
+  // 同步 localStorage（性能开关开启时防抖，避免高频打字重复序列化大图；切后台/关页时强制落盘）
   useEffect(() => {
-    saveBoards(state.boards);
+    latestBoardsRef.current = state.boards;
+    if (!shouldDebounceStorage()) {
+      saveBoards(state.boards);
+      return;
+    }
+    boardsDirtyRef.current = true;
+    const timer = setTimeout(() => {
+      saveBoards(latestBoardsRef.current);
+      boardsDirtyRef.current = false;
+    }, 300);
+    return () => clearTimeout(timer);
   }, [state.boards]);
 
   useEffect(() => {
@@ -623,8 +772,44 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   }, [state.activeBoardId]);
 
   useEffect(() => {
-    saveUndoStacks(state.undoStacks);
+    latestUndoRef.current = state.undoStacks;
+    if (!shouldDebounceStorage()) {
+      saveUndoStacks(state.undoStacks);
+      return;
+    }
+    undoDirtyRef.current = true;
+    const timer = setTimeout(() => {
+      saveUndoStacks(latestUndoRef.current);
+      undoDirtyRef.current = false;
+    }, 300);
+    return () => clearTimeout(timer);
   }, [state.undoStacks]);
+
+  useEffect(() => {
+    if (!shouldDebounceStorage()) return;
+    const flush = () => {
+      if (boardsDirtyRef.current) {
+        saveBoards(latestBoardsRef.current);
+        boardsDirtyRef.current = false;
+      }
+      if (undoDirtyRef.current) {
+        saveUndoStacks(latestUndoRef.current);
+        undoDirtyRef.current = false;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      flush();
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   const bid = state.activeBoardId;
   const canUndo = !!bid && (state.undoStacks[bid]?.length ?? 0) > 0;

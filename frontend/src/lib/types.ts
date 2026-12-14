@@ -215,6 +215,27 @@ export const SHI_CHAR_COUNTS: Record<string, number> = {
   '七律': 56,
 };
 
+// 排律配置（五排 / 七排，支持 3–200 联，默认 6 联）
+export const PAILV_MIN_COUPLETS = 3;
+export const PAILV_MAX_COUPLETS = 200;
+export const PAILV_DEFAULT_COUPLETS = 6;
+
+export const PAILV_OPTIONS: { label: '五排' | '七排'; sentenceLen: 5 | 7; defaultChars: number }[] = [
+  { label: '五排', sentenceLen: 5, defaultChars: 5 * 2 * PAILV_DEFAULT_COUPLETS },
+  { label: '七排', sentenceLen: 7, defaultChars: 7 * 2 * PAILV_DEFAULT_COUPLETS },
+];
+
+export function isPailvRule(ruleName: string): boolean {
+  return ruleName.startsWith('五排') || ruleName.startsWith('七排');
+}
+
+/** 推导近体诗每句字数（优先按规则名，避免 70 的倍数 lcm(10, 14) 五排/七排碰撞） */
+export function getShiSentenceLen(ruleName: string, charCount: number): 5 | 7 {
+  if (ruleName.startsWith('七')) return 7;
+  if (ruleName.startsWith('五')) return 5;
+  return charCount % 7 === 0 ? 7 : 5;
+}
+
 // ============================================================================
 // 自由韵脚检测
 // ============================================================================
