@@ -125,5 +125,10 @@ Run backend (`python app.py`) and frontend (`cd frontend && npm run dev`) simult
    - 导出画板 JSON（通过 AndroidBridge.saveFile 保存到 下载/方寸/）
    - 导入画板 JSON
    - 开屏动画、深浅色主题切换
-6. **发布 GitHub Release** — `gh release create vX.Y --title "..." --notes "..." <apk路径>`
-7. **数据备份** — 升级前可通过 app 内「导出全部画板」备份，然后 `adb pull` 拉取
+6. **挂载到 `/download/android`（阿里云 OSS + Vercel）**：
+   - 上传 Release APK 至 OSS：`~/.aliyun/ossutil cp android/app/build/outputs/apk/release/app-release.apk oss://sjtuguoxue/apk/fangcun_<versionName>.apk --region cn-shanghai`（凭据在 `~/.aliyun/config.json`，通过 `OSS_ACCESS_KEY_ID` / `OSS_ACCESS_KEY_SECRET` 传入）
+   - 更新 Vercel 生产环境变量 `APK_PATH` 为 `/apk/fangcun_<versionName>.apk`（`vercel env update APK_PATH --environment production --value /apk/fangcun_<versionName>.apk --yes`）
+   - 重新部署使环境变量生效：`vercel --prod`（Vercel Python function `/download/android` 会读取新 `APK_PATH` 并签发 1 小时有效的 `https://files.sjtuguoxue.space` 下载跳转）
+   - 验证：`curl -fsSI -L https://write.sjtuguoxue.space/download/android` 确认 302 指向 `fangcun_<versionName>.apk` 且最终返回 `200 OK`
+7. **发布 GitHub Release** — `gh release create vX.Y --title "..." --notes "..." <apk路径>`
+8. **数据备份** — 升级前可通过 app 内「导出全部画板」备份，然后 `adb pull` 拉取

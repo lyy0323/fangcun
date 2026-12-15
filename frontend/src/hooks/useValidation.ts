@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBoardContext, useActiveBoard } from '../context/BoardContext';
+import { useCollab } from '../context/CollabContext';
 import { validateMeter } from '../lib/api';
 import { normalizeBookKey } from '../lib/types';
 
@@ -21,6 +22,7 @@ const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
  */
 export function useValidation() {
   const { state, dispatch } = useBoardContext();
+  const { isCollab } = useCollab();
   const board = useActiveBoard();
   const si = state.activeSectionIndex;
   const sec = board?.sections[si];
@@ -45,6 +47,8 @@ export function useValidation() {
 
   // Active section: debounced validation on content/section changes
   useEffect(() => {
+    // 联句模式下由协同服务端统一调本机 checker 并广播 validation_update，避免 N 倍重复请求
+    if (isCollab) return;
     if (!board || !sec || board.genre === 'Free') return;
 
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -99,10 +103,11 @@ export function useValidation() {
       if (abortRef.current) abortRef.current.abort();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [charsKey, boardId, rhymeBookName, si, retryNonce]);
+  }, [charsKey, boardId, rhymeBookName, si, retryNonce, isCollab]);
 
   // Non-active sections: validate on board load or rhyme book change
   useEffect(() => {
+    if (isCollab) return;
     if (!board || board.sections.length <= 1 || board.genre === 'Free') return;
     const currentBoardId = board.id;
     const controller = new AbortController();

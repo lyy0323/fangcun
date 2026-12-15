@@ -1,19 +1,49 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Solar } from 'lunar-javascript';
 import { useBoardContext, useActiveBoard } from '../context/BoardContext';
+import { useCollab } from '../context/CollabContext';
 import { lunarToGregorian } from '../lib/dateConvert';
-import { resolveAuthor } from '../lib/types';
+import { PLACEHOLDER, resolveAuthor } from '../lib/types';
 import { track } from '../lib/api';
 import type { BoardMetadata } from '../lib/types';
 import { ChevronDown, Info, Eye, EyeOff } from 'lucide-react';
 
 export function MetadataPopover({ onClose, overlay = true }: { onClose: () => void; overlay?: boolean }) {
   const { dispatch } = useBoardContext();
+  const { isCollab, snapshot } = useCollab();
   const board = useActiveBoard();
   const [dateError, setDateError] = useState<string>('');
   const [dateFormatOpen, setDateFormatOpen] = useState(false);
   const trackedRef = useRef({ date: false, preface: false, footnote: false, author: false });
   const [dateInfoOpen, setDateInfoOpen] = useState(false);
+
+  // 联句模式下序言/脚注维护本地草稿 + IME 保护 + 防抖同步，避免受控回写打断中文输入法
+  const [prefaceDraft, setPrefaceDraft] = useState(board?.metadata?.preface || '');
+  const [footnoteDraft, setFootnoteDraft] = useState(board?.metadata?.footnote || '');
+  const prefaceFocusRef = useRef(false);
+  const footnoteFocusRef = useRef(false);
+  const prefaceCompRef = useRef(false);
+  const footnoteCompRef = useRef(false);
+  const prefaceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const footnoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!isCollab || prefaceFocusRef.current || prefaceCompRef.current) return;
+    setPrefaceDraft(board?.metadata?.preface || '');
+  }, [isCollab, board?.metadata?.preface]);
+
+  useEffect(() => {
+    if (!isCollab || footnoteFocusRef.current || footnoteCompRef.current) return;
+    setFootnoteDraft(board?.metadata?.footnote || '');
+  }, [isCollab, board?.metadata?.footnote]);
+
+  useEffect(() => {
+    return () => {
+      if (prefaceTimerRef.current) clearTimeout(prefaceTimerRef.current);
+      if (footnoteTimerRef.current) clearTimeout(footnoteTimerRef.current);
+    };
+  }, []);
+
   if (!board) return null;
 
   const metadata = board.metadata || {};
@@ -127,7 +157,24 @@ export function MetadataPopover({ onClose, overlay = true }: { onClose: () => vo
         {/* 署名 */}
         <div>
           <label className="text-[10px] text-[var(--text-secondary)] mb-1 block">署名</label>
-          {metadata.author === '' ? (
+          {isCollab ? (() => {
+            const names: string[] = [];
+            const seen = new Set<string>();
+            if (snapshot) {
+              for (let i = 0; i < snapshot.charAuthors.length; i++) {
+                const pid = snapshot.charAuthors[i];
+                if (!pid || seen.has(pid) || snapshot.poemChars[i] === PLACEHOLDER) continue;
+                seen.add(pid);
+                const n = snapshot.authorProfiles[pid]?.name;
+                if (n) names.push(n);
+              }
+            }
+            return (
+              <div className="px-2 py-1.5 text-xs rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]">
+                {names.length > 0 ? names.join('、') : '归档时自动填入'}
+              </div>
+            );
+          })() : metadata.author === '' ? (
             <div className="flex items-center gap-2">
               <span className="text-xs text-[var(--text-muted)] italic">不署名</span>
               <button
@@ -171,7 +218,7 @@ export function MetadataPopover({ onClose, overlay = true }: { onClose: () => vo
         <div>
           <div className="flex items-center gap-1.5 mb-1">
             <label className="text-[10px] text-[var(--text-secondary)]">日期</label>
-            {!metadata.date && (
+            {!isCollab && !metadata.date && (
             <>
             <button
               className="text-[9px] text-[var(--text-muted)] hover:text-[var(--accent)] border border-[var(--border)] hover:border-[var(--accent)] rounded-full px-1.5 py-px transition-colors"
@@ -208,6 +255,12 @@ export function MetadataPopover({ onClose, overlay = true }: { onClose: () => vo
               )}
             </div>
           </div>
+          {isCollab ? (
+            <div className="px-2 py-1.5 text-xs rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]">
+              {metadata.date || snapshot?.createdDate || todayStr}
+            </div>
+          ) : (
+          <>
           <div className="flex gap-1.5">
             <input
               type="text"
@@ -270,10 +323,12 @@ export function MetadataPopover({ onClose, overlay = true }: { onClose: () => vo
               <span>{metadata.dateHidden ? '导出时隐藏' : '导出时显示'}</span>
             </button>
           )}
+          </>
+          )}
         </div>
 
-        {/* 作品编号（实验性） */}
-        {localStorage.getItem('fangcun_legacy_id') === '1' && (
+        {/* 作品编号（实验性；联句模式隐藏） */}
+        {!isCollab && localStorage.getItem('fangcun_legacy_id') === '1' && (
         <div>
           <label className="text-[10px] text-[var(--text-secondary)] mb-1 block">编号</label>
           <input
@@ -290,10 +345,37 @@ export function MetadataPopover({ onClose, overlay = true }: { onClose: () => vo
         <div>
           <label className="text-[10px] text-[var(--text-secondary)] mb-1 block">序</label>
           <textarea
-            value={metadata.preface || ''}
+            value={isCollab ? prefaceDraft : (metadata.preface || '')}
+            onFocus={() => { prefaceFocusRef.current = true; }}
+            onCompositionStart={() => { prefaceCompRef.current = true; }}
+            onCompositionEnd={e => {
+              prefaceCompRef.current = false;
+              const val = e.currentTarget.value;
+              setPrefaceDraft(val);
+              if (isCollab) {
+                if (prefaceTimerRef.current) clearTimeout(prefaceTimerRef.current);
+                update('preface', val);
+              }
+            }}
             onChange={e => {
-              update('preface', e.target.value);
-              if (e.target.value.trim() && !trackedRef.current.preface) { trackedRef.current.preface = true; track('fill_preface'); }
+              const val = e.target.value;
+              if (isCollab) {
+                setPrefaceDraft(val);
+                if (!prefaceCompRef.current) {
+                  if (prefaceTimerRef.current) clearTimeout(prefaceTimerRef.current);
+                  prefaceTimerRef.current = setTimeout(() => update('preface', val), 350);
+                }
+              } else {
+                update('preface', val);
+              }
+              if (val.trim() && !trackedRef.current.preface) { trackedRef.current.preface = true; track('fill_preface'); }
+            }}
+            onBlur={e => {
+              prefaceFocusRef.current = false;
+              if (isCollab) {
+                if (prefaceTimerRef.current) { clearTimeout(prefaceTimerRef.current); prefaceTimerRef.current = null; }
+                update('preface', e.currentTarget.value);
+              }
             }}
             placeholder="序言..."
             rows={3}
@@ -305,10 +387,37 @@ export function MetadataPopover({ onClose, overlay = true }: { onClose: () => vo
         <div>
           <label className="text-[10px] text-[var(--text-secondary)] mb-1 block">脚注</label>
           <textarea
-            value={metadata.footnote || ''}
+            value={isCollab ? footnoteDraft : (metadata.footnote || '')}
+            onFocus={() => { footnoteFocusRef.current = true; }}
+            onCompositionStart={() => { footnoteCompRef.current = true; }}
+            onCompositionEnd={e => {
+              footnoteCompRef.current = false;
+              const val = e.currentTarget.value;
+              setFootnoteDraft(val);
+              if (isCollab) {
+                if (footnoteTimerRef.current) clearTimeout(footnoteTimerRef.current);
+                update('footnote', val);
+              }
+            }}
             onChange={e => {
-              update('footnote', e.target.value);
-              if (e.target.value.trim() && !trackedRef.current.footnote) { trackedRef.current.footnote = true; track('fill_footnote'); }
+              const val = e.target.value;
+              if (isCollab) {
+                setFootnoteDraft(val);
+                if (!footnoteCompRef.current) {
+                  if (footnoteTimerRef.current) clearTimeout(footnoteTimerRef.current);
+                  footnoteTimerRef.current = setTimeout(() => update('footnote', val), 350);
+                }
+              } else {
+                update('footnote', val);
+              }
+              if (val.trim() && !trackedRef.current.footnote) { trackedRef.current.footnote = true; track('fill_footnote'); }
+            }}
+            onBlur={e => {
+              footnoteFocusRef.current = false;
+              if (isCollab) {
+                if (footnoteTimerRef.current) { clearTimeout(footnoteTimerRef.current); footnoteTimerRef.current = null; }
+                update('footnote', e.currentTarget.value);
+              }
             }}
             placeholder="脚注..."
             rows={2}

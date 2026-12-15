@@ -1,11 +1,23 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { useBoardContext, useActiveBoard } from '../context/BoardContext';
+import { useCollab } from '../context/CollabContext';
 import { track } from '../lib/api';
 import { isMarkdownPaste, parseMarkdownPaste } from '../lib/markdownParse';
 import { useValidation } from '../hooks/useValidation';
 import { usePinEditorFocus } from '../lib/usePinEditorFocus';
 import { GridCell } from './GridCell';
-import { PLACEHOLDER, PAILV_MIN_COUPLETS, PAILV_MAX_COUPLETS, isPailvRule, getShiSentenceLen } from '../lib/types';
+import { AvatarStack } from './AvatarStack';
+import { PLACEHOLDER, PAILV_MIN_COUPLETS, PAILV_MAX_COUPLETS, isPailvRule, getShiSentenceLen, type AuthorStamp } from '../lib/types';
+import {
+  canRemoveLastCouplet,
+  computeSegmentAvatarGroups,
+  findBlockingScopeAt,
+} from '../lib/lianjuScopes';
+import {
+  codePointToUtf16Index,
+  transformCursor,
+  utf16ToCodePointIndex,
+} from '../lib/textOt';
 import { Solar } from 'lunar-javascript';
 import { lunarToGregorian } from '../lib/dateConvert';
 import type { ValidationResult } from '../lib/types';
@@ -313,14 +325,22 @@ function SectionDateInput({ section, sectionIdx, board, dateFormat, dispatch }: 
 
 export function GridEditor() {
   const { state, dispatch } = useBoardContext();
+  const collab = useCollab();
   const board = useActiveBoard();
   const si = state.activeSectionIndex;
   const sec = board?.sections[si];
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
+  const titleComposingRef = useRef(false);
+  const preComposeTitleRef = useRef('');
+  const queuedRemoteTitleOpsRef = useRef<import('../lib/textOt').TextOp[]>([]);
+  const hadTitleResyncRef = useRef(false);
+  const [titleDraft, setTitleDraft] = useState(board?.title ?? '');
   const [cursor, setCursor] = useState(0);
   const [selectionEnd, setSelectionEnd] = useState<number | null>(null);
   const composingRef = useRef(false);
+  const [scopeTick, setScopeTick] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const [cellSize, setCellSize] = useState(DEFAULT_CELL);
   const [confirmDeleteSection, setConfirmDeleteSection] = useState<number | null>(null);
@@ -366,6 +386,83 @@ export function GridEditor() {
   cursorRef.current = cursor;
 
   const { failed: validationFailed, retry: retryValidation } = useValidation();
+
+  // 联句模式：每秒刷新一次锁剩余时间（仅存在活跃锁时开启）
+  useEffect(() => {
+    if (!collab.isCollab || collab.scopes.length === 0) return;
+    const t = setInterval(() => setScopeTick(v => v + 1), 1000);
+    return () => clearInterval(t);
+  }, [collab.isCollab, collab.scopes.length]);
+
+  // 联句模式：上报本地光标位置（half-shared 感知层）
+  useEffect(() => {
+    if (!collab.isCollab) return;
+    collab.sendCursor(inputFocused ? cursor : null);
+  }, [collab.isCollab, collab.sendCursor, cursor, inputFocused]);
+
+  // 联句模式：标题受控草稿与远端 OT 同步（保留 IME 组合态与光标位置）
+  useEffect(() => {
+    if (!collab.isCollab || titleComposingRef.current) return;
+    setTitleDraft(board?.title ?? '');
+    if (titleRef.current) {
+      autoGrowTitle(titleRef.current);
+    }
+  }, [collab.isCollab, board?.title]);
+
+  useEffect(() => {
+    if (!collab.isCollab) return;
+    return collab.subscribeRemoteTitleOp((event) => {
+      if (titleComposingRef.current) {
+        // IME 组合期间暂存远端 Op，待 onCompositionEnd 时 transform 合并，绝不抹除他人修改
+        if (event.kind === 'op') {
+          queuedRemoteTitleOpsRef.current.push(event.op);
+        } else {
+          hadTitleResyncRef.current = true;
+        }
+        return;
+      }
+      const el = titleRef.current;
+      if (!el) return;
+      if (event.kind === 'resync') {
+        setTitleDraft(event.nextTitle);
+        requestAnimationFrame(() => { if (titleRef.current) autoGrowTitle(titleRef.current); });
+        return;
+      }
+      const isFocused = document.activeElement === el;
+      const oldVal = el.value;
+      const startCp = isFocused ? utf16ToCodePointIndex(oldVal, el.selectionStart ?? 0) : 0;
+      const endCp = isFocused ? utf16ToCodePointIndex(oldVal, el.selectionEnd ?? 0) : 0;
+      const nextStartCp = transformCursor(startCp, event.op);
+      const nextEndCp = transformCursor(endCp, event.op);
+      setTitleDraft(event.nextTitle);
+      requestAnimationFrame(() => {
+        if (!titleRef.current) return;
+        if (isFocused) {
+          const s = codePointToUtf16Index(event.nextTitle, nextStartCp);
+          const e = codePointToUtf16Index(event.nextTitle, nextEndCp);
+          titleRef.current.setSelectionRange(s, e);
+        }
+        autoGrowTitle(titleRef.current);
+      });
+    });
+  }, [collab.isCollab, collab.subscribeRemoteTitleOp]);
+
+  // 联句模式：按字格下标聚合远程在线光标
+  const remoteCursorsByIdx = useMemo(() => {
+    const map = new Map<number, AuthorStamp[]>();
+    if (!collab.isCollab) return map;
+    const selfId = collab.self?.id;
+    const presenceById = new Map(collab.presence.map(u => [u.id, u]));
+    for (const [pid, idx] of Object.entries(collab.cursors)) {
+      if (pid === selfId || idx == null) continue;
+      const prof = presenceById.get(pid) ?? collab.snapshot?.authorProfiles[pid];
+      if (!prof) continue;
+      const arr = map.get(idx);
+      if (arr) arr.push(prof);
+      else map.set(idx, [prof]);
+    }
+    return map;
+  }, [collab.isCollab, collab.self?.id, collab.presence, collab.cursors, collab.snapshot?.authorProfiles]);
 
   const pickerRef = useRef<HTMLDivElement>(null);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -530,11 +627,16 @@ export function GridEditor() {
   }, [charCount, cursor]);
 
   // Cell size (adaptive to container width)
+  const hasAvatarTrack = !!sec && genre === 'Shi' && isPailvRule(sec.ruleName) && (
+    collab.isCollab || (Array.isArray(sec.charAuthors) && sec.charAuthors.some(Boolean))
+  );
   useEffect(() => {
     const el = containerRef.current;
     if (!el || activeLines.length === 0) return;
     const measure = () => {
-      const containerW = el.clientWidth - 8;
+      // 若带首句前/每联末头像，先从可用宽度中预扣固定双侧槽宽，避免 360px 窄屏溢出
+      const avatarReserve = hasAvatarTrack ? 96 : 0;
+      const containerW = Math.max(160, el.clientWidth - 8 - avatarReserve);
       let maxRowW = 0;
       for (const row of activeLines) {
         let rowW = row.length * DEFAULT_CELL;
@@ -545,14 +647,14 @@ export function GridEditor() {
         }
         if (rowW > maxRowW) maxRowW = rowW;
       }
-      setCellSize(maxRowW <= containerW ? DEFAULT_CELL : Math.max(18, Math.floor(DEFAULT_CELL * containerW / maxRowW)));
+      setCellSize(maxRowW <= containerW ? DEFAULT_CELL : Math.max(16, Math.floor(DEFAULT_CELL * containerW / maxRowW)));
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeLines.length, genre, sentenceLen]);
+  }, [activeLines.length, genre, sentenceLen, hasAvatarTrack]);
 
   // Selection range
   const selStart = selectionEnd != null ? Math.min(cursor, selectionEnd) : null;
@@ -800,6 +902,51 @@ export function GridEditor() {
     >
       {/* Board title */}
       <div className="flex flex-col items-center mb-4" onClick={e => e.stopPropagation()}>
+        {collab.isCollab ? (
+          <textarea
+            ref={(el) => { titleRef.current = el; if (el) autoGrowTitle(el); }}
+            rows={1}
+            className="text-lg font-semibold text-center bg-transparent outline-none border-b border-dashed border-[var(--grid-empty-border)] focus:border-[var(--accent)] pb-1 w-full max-w-64 text-[var(--text)] placeholder:text-[var(--text-muted)] resize-none overflow-hidden leading-snug"
+            value={titleDraft}
+            placeholder="点击输入标题..."
+            onCompositionStart={e => {
+              titleComposingRef.current = true;
+              preComposeTitleRef.current = e.currentTarget.value;
+              queuedRemoteTitleOpsRef.current = [];
+              hadTitleResyncRef.current = false;
+            }}
+            onCompositionEnd={e => {
+              titleComposingRef.current = false;
+              const committedVal = e.currentTarget.value;
+              const merged = collab.commitTitleComposition(
+                preComposeTitleRef.current,
+                committedVal,
+                queuedRemoteTitleOpsRef.current,
+                hadTitleResyncRef.current,
+              );
+              queuedRemoteTitleOpsRef.current = [];
+              hadTitleResyncRef.current = false;
+              setTitleDraft(merged);
+              autoGrowTitle(e.currentTarget);
+            }}
+            onChange={e => {
+              const val = e.currentTarget.value;
+              setTitleDraft(val);
+              if (!titleComposingRef.current) {
+                collab.editTitleLocal(val);
+              }
+              autoGrowTitle(e.currentTarget);
+            }}
+            onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.blur(); }}
+            onMouseDown={(e) => {
+              const anyImmersive = board.sections.findIndex(s => s.immersive);
+              if (anyImmersive >= 0 && !multiSection) {
+                e.preventDefault();
+                exitImmersive(anyImmersive);
+              }
+            }}
+          />
+        ) : (
         <textarea
           ref={(el) => { if (el) autoGrowTitle(el); }}
           rows={1}
@@ -819,6 +966,7 @@ export function GridEditor() {
             }
           }}
         />
+        )}
         {!multiSection && (
           <div className="flex items-center justify-center mt-1.5 h-5">
             {board.sections[0]?.immersive ? (
@@ -1014,11 +1162,74 @@ export function GridEditor() {
             )}
 
             {/* Grid */}
-            {!ciLoading && (
+            {!ciLoading && (() => {
+              const showAvatars = !section.immersive && isPailv && sSL > 0 && (
+                collab.isCollab || (Array.isArray(section.charAuthors) && section.charAuthors.some(Boolean))
+              );
+              const segAvatars = showAvatars
+                ? computeSegmentAvatarGroups(
+                    section.poemChars,
+                    section.charAuthors,
+                    section.authorProfiles,
+                    sSL,
+                    section.charCount,
+                  )
+                : [];
+              const avatarSize = Math.max(14, Math.min(20, Math.round(charBoxSize * 0.62)));
+              // 适配最多 2 头像半交叠 + "+X" 灰色圆标 + 6px 间距，不侵占首尾字格
+              const avatarSlotW = Math.max(40, Math.round(avatarSize * 2.45) + 6);
+              const toneTopPad = Math.max(8, fontSize - 4) + 4;
+              const serverNow = collab.isCollab ? collab.getServerNow() : 0;
+              void scopeTick;
+              const presenceById = collab.isCollab
+                ? new Map(collab.presence.map(u => [u.id, u]))
+                : null;
+              const resolveOwnerProfile = (ownerId: string | null): AuthorStamp | null => {
+                if (!ownerId) return null;
+                return (
+                  presenceById?.get(ownerId) ??
+                  section.authorProfiles?.[ownerId] ??
+                  collab.snapshot?.authorProfiles[ownerId] ??
+                  null
+                );
+              };
+
+              return (
               <div data-section={sectionIdx} className="flex flex-col items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-                {sLines.map((row, li) => (
-                  <div key={li} className="relative flex justify-center">
+                {sLines.map((row, li) => {
+                  const leftGroup = showAvatars && li === 0 ? segAvatars[0] : null;
+                  const rightGroup = showAvatars ? segAvatars[li + 1] : null;
+                  return (
+                  <div key={li} className="relative flex justify-center items-start">
+                    {/* 首句前对称头像槽位（起句段口径） */}
+                    {showAvatars && (
+                      <div
+                        className="flex justify-end items-center shrink-0 pr-1.5"
+                        style={{ width: avatarSlotW, marginTop: toneTopPad, height: charBoxSize }}
+                      >
+                        {leftGroup && leftGroup.avatars.length > 0 && (
+                          <AvatarStack
+                            authors={leftGroup.avatars}
+                            maxVisible={2}
+                            overflowCount={leftGroup.overflowCount}
+                            size={avatarSize}
+                          />
+                        )}
+                      </div>
+                    )}
                     {row.map((gi, ci) => {
+                      const blockingScope = collab.isCollab
+                        ? findBlockingScopeAt(collab.scopes, gi, collab.self?.id ?? null, serverNow)
+                        : null;
+                      const lockedBy = blockingScope ? resolveOwnerProfile(blockingScope.ownerId) : null;
+                      const lockedHint = blockingScope && lockedBy
+                        ? (() => {
+                            const rem = blockingScope.expiresAt
+                              ? Math.max(1, Math.ceil((blockingScope.expiresAt - serverNow) / 1000))
+                              : 0;
+                            return rem ? `${lockedBy.name}正在编辑（剩余 ${rem}s）` : `${lockedBy.name}正在编辑`;
+                          })()
+                        : undefined;
                       return (
                       <div key={gi}
                         onMouseLeave={() => { clearTimeout(auxTimerRef.current); startBlurTimer(); }}
@@ -1032,6 +1243,9 @@ export function GridEditor() {
                         isError={sErrorSet.has(gi)}
                         isRhyme={sRhymeSet.has(gi)}
                         rhymeColor={sColorMap.get(gi)}
+                        remoteCursors={collab.isCollab ? remoteCursorsByIdx.get(gi) : undefined}
+                        lockedBy={lockedBy}
+                        lockedHint={lockedHint}
                         ruleItem={getRuleItemAt(gi, sV)}
                         hasSepAfter={genre === 'Shi' && sSL > 0 && (ci + 1) === sSL}
                         sepWidth={sepW}
@@ -1111,6 +1325,22 @@ export function GridEditor() {
                       </div>
                       );
                     })}
+                    {/* 每联末对称头像槽位（按锁定段口径：本联对句 + 下联出句，末联为末句） */}
+                    {showAvatars && (
+                      <div
+                        className="flex justify-start items-center shrink-0 pl-1.5"
+                        style={{ width: avatarSlotW, marginTop: toneTopPad, height: charBoxSize }}
+                      >
+                        {rightGroup && rightGroup.avatars.length > 0 && (
+                          <AvatarStack
+                            authors={rightGroup.avatars}
+                            maxVisible={2}
+                            overflowCount={rightGroup.overflowCount}
+                            size={avatarSize}
+                          />
+                        )}
+                      </div>
+                    )}
                     {isPailv && li === sLines.length - 1 && confirmDeleteCouplet === sectionIdx && (
                       <div
                         className="absolute inset-0 rounded-lg backdrop-blur-sm flex items-center justify-center gap-3 z-20"
@@ -1135,9 +1365,11 @@ export function GridEditor() {
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
-            )}
+              );
+            })()}
 
             {/* 常规标点选择器 (popup) */}
             {punctPickerAt != null && isActive && (() => {
@@ -1244,12 +1476,28 @@ export function GridEditor() {
             )}
 
             {/* 排律增删联（位于“添加一首”上方） */}
-            {isPailv && !section.immersive && (
+            {isPailv && !section.immersive && (() => {
+              const delCheck = collab.isCollab
+                ? canRemoveLastCouplet(
+                    collab.scopes,
+                    section.poemChars,
+                    sSL,
+                    collab.self?.id ?? null,
+                    collab.isHost,
+                    collab.getServerNow(),
+                  )
+                : { allowed: true, blocker: null };
+              return (
               <div className="flex justify-center gap-2 mt-4" onClick={e => e.stopPropagation()}>
                 <button
                   className="text-xs text-[var(--text-muted)] hover:text-rose-500 border border-dashed border-[var(--border)] hover:border-rose-400 rounded-lg px-3 py-1 transition-colors disabled:opacity-35 disabled:pointer-events-none"
                   disabled={coupletCount <= PAILV_MIN_COUPLETS}
                   onClick={() => {
+                    if (collab.isCollab && !delCheck.allowed) {
+                      const ownerName = collab.snapshot?.authorProfiles[delCheck.blocker?.ownerId ?? '']?.name ?? '其他诗友';
+                      collab.showToast(`末联正由${ownerName}锁定，仅锁定人或房主可删除`);
+                      return;
+                    }
                     const lastStart = section.charCount - coupletLen;
                     const lastHasContent = section.poemChars.slice(lastStart).some(c => c !== PLACEHOLDER);
                     if (lastHasContent) {
@@ -1272,13 +1520,14 @@ export function GridEditor() {
                   添加一联
                 </button>
               </div>
-            )}
+              );
+            })()}
           </div>
         );
       })}
 
-      {/* Add section */}
-      {!board.sections.some(s => s.immersive) && (
+      {/* Add section（联句一期限定单首排律，隐藏组诗入口） */}
+      {!collab.isCollab && !board.sections.some(s => s.immersive) && (
       <div className="flex justify-center mt-6">
         <button
           className="text-xs text-[var(--text-muted)] hover:text-[var(--accent)] border border-dashed border-[var(--border)] hover:border-[var(--accent)] rounded-lg px-4 py-1.5 transition-colors"

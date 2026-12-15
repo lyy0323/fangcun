@@ -1,0 +1,29 @@
+[Unit]
+Description=Fangcun Collab Service (Lianju WebSocket + REST)
+After=network-online.target checker.service
+Wants=network-online.target
+
+[Service]
+User=shiva
+Group=shiva
+WorkingDirectory=/opt/shiva/current
+EnvironmentFile=-/etc/shiva/shiva.env
+Environment=COLLAB_SQLITE_PATH=/var/lib/shiva/collab.sqlite3
+Environment=COLLAB_CHECKER_URL=http://127.0.0.1:5051
+Environment=COLLAB_CHECKER_FALLBACK_URL=https://checker.sjtuguoxue.space
+Environment=NYYY_AUTHOR_ME_URL=https://sjtuguoxue.space/api/author/me
+ExecStart=/opt/shiva/venv/bin/uvicorn collab.asgi:app --host 127.0.0.1 --port 5052 --workers 1 --proxy-headers --ws-max-size 65536
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/shiva
+MemoryHigh=90M
+MemoryMax=140M
+CPUQuota=60%
+
+[Install]
+WantedBy=multi-user.target

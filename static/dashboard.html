@@ -194,7 +194,14 @@
 
   .grid-2 { display: grid; min-width: 0; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
   .grid-2[hidden] { display: none; }
+  #collabSections[hidden] { display: none; }
+  .collab-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.75rem; }
+  .collab-kpi { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem 0.85rem; min-width: 0; }
+  .collab-kpi-label { font-size: 0.72rem; color: var(--text-muted); margin-bottom: 0.25rem; }
+  .collab-kpi-value { font-size: 1.4rem; font-weight: 700; font-family: var(--font-mono); color: var(--text); line-height: 1.2; }
+  .collab-kpi-sub { font-size: 0.68rem; color: var(--text-secondary); margin-top: 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   @media (max-width: 768px) {
+    .collab-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .header { padding: 0.75rem 1rem; align-items: flex-start; flex-wrap: wrap; gap: 0.6rem; }
     .header h1 { flex-shrink: 0; white-space: nowrap; }
     .header-right { width: auto; flex: 1 0 100%; flex-wrap: wrap; justify-content: flex-start; gap: 0.5rem; }
@@ -325,6 +332,14 @@
       <div class="section-title">格律参考站 · 回创作<span class="section-hint" id="refBackHint"></span></div>
       <div id="refBackChart" class="bar-chart"></div>
     </div>
+  </div>
+
+  <div id="collabSections" hidden>
+    <div class="section">
+      <div class="section-title">联句协同 · 漏斗与概览<span class="section-hint" id="collabHint"></span></div>
+      <div class="collab-kpis" id="collabKpis"></div>
+    </div>
+    <div class="grid-2" id="collabBreakdowns"></div>
   </div>
 
   <div class="section" id="themeSection">
@@ -796,6 +811,10 @@ const EVENT_LABELS = {
   ref_view: '参考站访问', ref_back_to_app: '参考站回创作', ref_nav: '参考站内跳转',
   ref_char_lookup: '参考站查字', ref_cipai_search: '参考站搜词牌',
   ref_cipai_open: '参考站看词牌', ref_tutorial_section: '参考站读教程',
+  collab_entry: '联句入口点击', collab_create: '创建共享画板', collab_share: '分享共享画板',
+  collab_join: '加入共享画板', collab_join_fail: '加入失败',
+  collab_first_write: '联句首次动笔', collab_add_couplet: '联句添加一联', collab_lock_blocked: '联句撞锁拦截',
+  collab_archive: '联句归档', collab_archive_save: '联句另存终稿',
 };
 
 // checker 透传端点：统计归一为 api 来源（后端调用），与前端事件埋点分离
@@ -827,6 +846,16 @@ const REF_PAGE_LABELS = {
   cipai: '词谱', shi: '诗格', tutorial: '教程', 'poetry-tools': '工具对比',
 };
 const REF_VIA_LABELS = { back: '返回按钮', brand: '品牌 Logo', write: '「写」直达', cta: '教程 CTA' };
+const COLLAB_ENTRY_LABELS = { ok: '通过（有效 Key）', no_key: '未配 Key', invalid_key: 'Key 无效' };
+const COLLAB_VIA_LABELS = { url: '直开链接', paste: '粘贴链接', folder: '画板文件夹' };
+const COLLAB_SOURCE_LABELS = { nyyy: '南洋吟游', guest: '游客' };
+const COLLAB_SHARE_LABELS = { topbar: '顶栏链接', folder: '文件夹快捷复制' };
+const COLLAB_SAVE_VIA_LABELS = { online: '在线自动另存', offline_claim: '离线补领', readonly_link: '只读页另存' };
+const COLLAB_FAIL_LABELS = { not_found: '不存在/已过期', full: '房间已满', offline: '离线', error: '网络/服务异常' };
+const COLLAB_LOCK_LABELS = { edit: '编辑撞锁', delete: '删联撞锁' };
+const COLLAB_TAKEAWAY_LABELS = { export_image: '导出图片', copy_image: '复制图片', copy_text: '复制文字' };
+const COLLAB_AUTHOR_ORDER = ['0', '1', '2', '3-4', '5+'];
+const COLLAB_COUPLET_ORDER = ['2', '3-4', '5-8', '9+'];
 
 /** 明细聚合键：埋点按事件名合并，API 按主路由合并（韵书等参数由「参数组合」列体现）。 */
 function detailRouteKey(route) {
@@ -1132,6 +1161,203 @@ function render() {
     document.getElementById('refBackChart').innerHTML = refBackEntries.length
       ? barChart(refBackEntries.map(([via, count]) => [REF_VIA_LABELS[via] || via, count]), refBackEntries[0][1], 6)
       : '<div class="empty">暂无回创作记录</div>';
+  }
+
+  // 联句协同：漏斗概览 + 维度拆解（无数据时隐藏）
+  const collabEntryMap = {};
+  const collabRuleCreateMap = {};
+  const collabShareViaMap = {};
+  const collabJoinViaMap = {};
+  const collabJoinSourceMap = {};
+  const collabJoinRoleMap = {};
+  const collabFailMap = {};
+  const collabLockMap = {};
+  const collabArchiveAuthorsMap = {};
+  const collabArchiveCoupletsMap = {};
+  const collabArchiveSaveMap = {};
+  const collabTakeawayMap = {};
+  let collabEntryTotal = 0;
+  let collabCreateTotal = 0;
+  let collabShareTotal = 0;
+  let collabJoinTotal = 0;
+  let collabFirstWriteTotal = 0;
+  let collabAddCoupletTotal = 0;
+  let collabLockTotal = 0;
+  let collabArchiveTotal = 0;
+  let collabArchiveSaveTotal = 0;
+  let collabTakeawayTotal = 0;
+
+  frontendEventRows.forEach(row => {
+    const { eventName, props } = parseEventProps(row.route);
+    const n = row.call_count;
+    if (eventName === 'collab_entry') {
+      collabEntryTotal += n;
+      const st = props.status || 'ok';
+      collabEntryMap[st] = (collabEntryMap[st] || 0) + n;
+    } else if (eventName === 'collab_create') {
+      collabCreateTotal += n;
+      const r = props.rule || '未知';
+      collabRuleCreateMap[r] = (collabRuleCreateMap[r] || 0) + n;
+    } else if (eventName === 'collab_share') {
+      collabShareTotal += n;
+      const v = props.via || 'topbar';
+      collabShareViaMap[v] = (collabShareViaMap[v] || 0) + n;
+    } else if (eventName === 'collab_join') {
+      collabJoinTotal += n;
+      const v = props.via || 'url';
+      const src = props.source || 'guest';
+      const role = props.role || 'member';
+      collabJoinViaMap[v] = (collabJoinViaMap[v] || 0) + n;
+      collabJoinSourceMap[src] = (collabJoinSourceMap[src] || 0) + n;
+      collabJoinRoleMap[role] = (collabJoinRoleMap[role] || 0) + n;
+    } else if (eventName === 'collab_join_fail') {
+      const reason = props.reason || 'error';
+      collabFailMap[reason] = (collabFailMap[reason] || 0) + n;
+    } else if (eventName === 'collab_first_write') {
+      collabFirstWriteTotal += n;
+    } else if (eventName === 'collab_add_couplet') {
+      collabAddCoupletTotal += n;
+    } else if (eventName === 'collab_lock_blocked') {
+      collabLockTotal += n;
+      const act = props.action || 'edit';
+      collabLockMap[act] = (collabLockMap[act] || 0) + n;
+    } else if (eventName === 'collab_archive') {
+      collabArchiveTotal += n;
+      if (props.authors) collabArchiveAuthorsMap[props.authors] = (collabArchiveAuthorsMap[props.authors] || 0) + n;
+      if (props.couplets) collabArchiveCoupletsMap[props.couplets] = (collabArchiveCoupletsMap[props.couplets] || 0) + n;
+    } else if (eventName === 'collab_archive_save') {
+      collabArchiveSaveTotal += n;
+      const v = props.via || 'online';
+      collabArchiveSaveMap[v] = (collabArchiveSaveMap[v] || 0) + n;
+    } else if (props.mode === 'lianju' && (eventName === 'export_image' || eventName === 'copy_image' || eventName === 'copy_text')) {
+      collabTakeawayTotal += n;
+      collabTakeawayMap[eventName] = (collabTakeawayMap[eventName] || 0) + n;
+    }
+  });
+
+  const collabSectionsEl = document.getElementById('collabSections');
+  const hasCollabData = (
+    collabEntryTotal + collabCreateTotal + collabShareTotal + collabJoinTotal +
+    collabFirstWriteTotal + collabAddCoupletTotal + collabLockTotal +
+    collabArchiveTotal + collabArchiveSaveTotal + collabTakeawayTotal +
+    Object.values(collabFailMap).reduce((s, c) => s + c, 0)
+  ) > 0;
+  collabSectionsEl.hidden = !hasCollabData;
+  if (hasCollabData) {
+    const keyBlocked = (collabEntryMap.no_key || 0) + (collabEntryMap.invalid_key || 0);
+    const archiveRate = collabCreateTotal > 0 ? `${((collabArchiveTotal / collabCreateTotal) * 100).toFixed(0)}%` : '—';
+    const hints = [];
+    if (collabCreateTotal > 0) hints.push(`归档率 ${archiveRate}`);
+    if (collabLockTotal > 0) hints.push(`撞锁拦截 ${collabLockTotal} 次`);
+    if (collabTakeawayTotal > 0) hints.push(`联句作品带走 ${collabTakeawayTotal} 次`);
+    document.getElementById('collabHint').textContent = hints.join(' · ');
+
+    const ruleSub = ['五排', '七排']
+      .filter(r => collabRuleCreateMap[r])
+      .map(r => `${r} ${collabRuleCreateMap[r]}`)
+      .join(' / ') || '—';
+    const kpiItems = [
+      {
+        label: '入口点击',
+        value: collabEntryTotal,
+        sub: keyBlocked > 0 ? `Key 拦截 ${keyBlocked}` : (collabEntryTotal > 0 ? '全部通过' : '—'),
+      },
+      {
+        label: '创建画板',
+        value: collabCreateTotal,
+        sub: ruleSub,
+      },
+      {
+        label: '分享链接',
+        value: collabShareTotal,
+        sub: collabShareTotal > 0
+          ? `顶栏 ${collabShareViaMap.topbar || 0} / 列表 ${collabShareViaMap.folder || 0}`
+          : '—',
+      },
+      {
+        label: '加入画板',
+        value: collabJoinTotal,
+        sub: collabJoinTotal > 0
+          ? `协作者 ${collabJoinRoleMap.member || 0} / 房主 ${collabJoinRoleMap.host || 0}`
+          : '—',
+      },
+      {
+        label: '首次动笔',
+        value: collabFirstWriteTotal,
+        sub: collabAddCoupletTotal > 0 ? `添加一联 ${collabAddCoupletTotal} 次` : '—',
+      },
+      {
+        label: '归档成稿',
+        value: collabArchiveTotal,
+        sub: collabArchiveSaveTotal > 0 ? `另存终稿 ${collabArchiveSaveTotal} 次` : '—',
+      },
+    ];
+    document.getElementById('collabKpis').innerHTML = kpiItems.map(item => `
+      <div class="collab-kpi">
+        <div class="collab-kpi-label">${escapeHTML(item.label)}</div>
+        <div class="collab-kpi-value">${item.value.toLocaleString()}</div>
+        <div class="collab-kpi-sub" title="${escapeHTML(item.sub)}">${escapeHTML(item.sub)}</div>
+      </div>
+    `).join('');
+
+    const collabCharts = [
+      {
+        title: '联句 · 入口校验状态',
+        entries: Object.entries(collabEntryMap)
+          .sort((a, b) => b[1] - a[1])
+          .map(([k, v]) => [COLLAB_ENTRY_LABELS[k] || k, v]),
+      },
+      {
+        title: '联句 · 加入渠道',
+        entries: Object.entries(collabJoinViaMap)
+          .sort((a, b) => b[1] - a[1])
+          .map(([k, v]) => [COLLAB_VIA_LABELS[k] || k, v]),
+      },
+      {
+        title: '联句 · 参与身份',
+        entries: Object.entries(collabJoinSourceMap)
+          .sort((a, b) => b[1] - a[1])
+          .map(([k, v]) => [COLLAB_SOURCE_LABELS[k] || k, v]),
+      },
+      {
+        title: '联句归档 · 参与人数',
+        entries: COLLAB_AUTHOR_ORDER
+          .filter(k => collabArchiveAuthorsMap[k])
+          .map(k => [`${k} 人`, collabArchiveAuthorsMap[k]]),
+      },
+      {
+        title: '联句归档 · 成稿联数',
+        entries: COLLAB_COUPLET_ORDER
+          .filter(k => collabArchiveCoupletsMap[k])
+          .map(k => [`${k} 联`, collabArchiveCoupletsMap[k]]),
+      },
+      {
+        title: '联句 · 作品带走',
+        entries: Object.entries(collabTakeawayMap)
+          .sort((a, b) => b[1] - a[1])
+          .map(([k, v]) => [COLLAB_TAKEAWAY_LABELS[k] || k, v]),
+      },
+      {
+        title: '联句 · 另存终稿来源',
+        entries: Object.entries(collabArchiveSaveMap)
+          .sort((a, b) => b[1] - a[1])
+          .map(([k, v]) => [COLLAB_SAVE_VIA_LABELS[k] || k, v]),
+      },
+      {
+        title: '联句 · 异常与撞锁',
+        entries: [
+          ...Object.entries(collabLockMap).map(([k, v]) => [COLLAB_LOCK_LABELS[k] || k, v]),
+          ...Object.entries(collabFailMap).map(([k, v]) => [`加入失败·${COLLAB_FAIL_LABELS[k] || k}`, v]),
+        ].sort((a, b) => b[1] - a[1]),
+      },
+    ].filter(c => c.entries.length > 0);
+
+    document.getElementById('collabBreakdowns').innerHTML = collabCharts.map((c, idx) => `
+      <div class="section">
+        <div class="section-title">${escapeHTML(c.title)}</div>
+        <div class="bar-chart">${barChart(c.entries, c.entries[0][1], idx + 1)}</div>
+      </div>
+    `).join('');
   }
 
   // 导出图片 · 主题卡片

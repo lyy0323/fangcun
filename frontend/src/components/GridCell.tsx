@@ -1,4 +1,4 @@
-import { PLACEHOLDER, type RuleItem } from '../lib/types';
+import { PLACEHOLDER, type AuthorStamp, type RuleItem } from '../lib/types';
 import { Plus } from 'lucide-react';
 
 interface Props {
@@ -24,6 +24,9 @@ interface Props {
   candidateSize?: number;
   isSelected?: boolean;
   immersive?: boolean;
+  remoteCursors?: AuthorStamp[];
+  lockedBy?: AuthorStamp | null;
+  lockedHint?: string;
   onClickCell: (e: React.MouseEvent) => void;
   onCharHover?: () => void;
   onCharHoverEnd?: () => void;
@@ -42,6 +45,7 @@ const TONE_SYMBOL: Record<string, string> = {
 
 export function GridCell({
   char, globalIndex, isCursor, isError, isRhyme, rhymeColor, isSelected, immersive,
+  remoteCursors, lockedBy, lockedHint,
   ruleItem,
   hasSepAfter, sepWidth = 12, punctuation, hasPunctSlot, auxBefore, auxAfter, candidates,
   onPunctClick,
@@ -81,9 +85,10 @@ export function GridCell({
         {/* 字格 */}
         <div
           data-charbox={globalIndex}
+          title={!immersive ? lockedHint : undefined}
           className={[
-            'flex items-center justify-center rounded transition-all cursor-pointer',
-            !immersive && isEmpty ? 'bg-[var(--grid-empty)] border border-dashed border-[var(--grid-empty-border)]' : '',
+            'relative flex items-center justify-center rounded transition-all cursor-pointer',
+            !immersive && isEmpty && !lockedBy ? 'bg-[var(--grid-empty)] border border-dashed border-[var(--grid-empty-border)]' : '',
             isCursor ? (immersive ? 'ring-1' : 'ring-2 ring-offset-1') : '',
             !immersive && isError && !isEmpty ? 'font-bold' : '',
           ].join(' ')}
@@ -91,6 +96,13 @@ export function GridCell({
             width: charBoxSize, height: charBoxSize, fontSize,
             ...(isCursor ? { '--tw-ring-color': immersive ? 'var(--text-muted)' : 'var(--accent)' } as React.CSSProperties : {}),
             ...(!immersive && !isEmpty && isSelected ? { backgroundColor: 'var(--accent-light)' } : {}),
+            ...(!immersive && lockedBy ? {
+              backgroundColor: `color-mix(in srgb, ${lockedBy.color} 10%, transparent)`,
+              border: `1px dashed color-mix(in srgb, ${lockedBy.color} 55%, transparent)`,
+            } : {}),
+            ...(!immersive && !isCursor && remoteCursors && remoteCursors.length > 0 ? {
+              boxShadow: `0 0 0 1.5px ${remoteCursors[0].color}`,
+            } : {}),
             ...(!immersive && isError && !isEmpty ? { color: '#E11D48' } : {}),
             ...(!immersive && isRhyme && !isEmpty && !isError && rhymeColor ? { color: rhymeColor, fontWeight: 600 } : {}),
           }}
@@ -102,6 +114,13 @@ export function GridCell({
           onTouchMove={onCharTouchEnd}
         >
           {isEmpty ? '' : char}
+          {!immersive && remoteCursors && remoteCursors.length > 0 && (
+            <span
+              className="absolute -top-1 -right-1 w-2 h-2 rounded-full ring-1 ring-[var(--bg-card)] pointer-events-none"
+              style={{ backgroundColor: remoteCursors[0].color }}
+              title={remoteCursors.map(u => u.name).join('、')}
+            />
+          )}
         </div>
         {/* 韵脚标记 */}
         {!immersive && isRhyme && (

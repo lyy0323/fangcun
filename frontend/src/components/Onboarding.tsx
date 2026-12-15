@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { useBoardContext, createBoard } from '../context/BoardContext';
+import { useCollab } from '../context/CollabContext';
 import { PLACEHOLDER } from '../lib/types';
 import type { Board } from '../lib/types';
 import { track } from '../lib/api';
@@ -209,6 +210,7 @@ function isPristineDemo(b: Board): boolean {
 
 export function Onboarding() {
   const { state, dispatch } = useBoardContext();
+  const { isCollab } = useCollab();
   // 本次会话来源：'auto'（0 板首启自动弹）或 'manual'（设置里手动开启）；null = 未在展示
   const [session, setSession] = useState<'auto' | 'manual' | null>(null);
   const [step, setStep] = useState(0);
@@ -225,7 +227,8 @@ export function Onboarding() {
   //  - manual：设置里手动开启
   useLayoutEffect(() => {
     if (session) return;
-    const auto = !readDismissed() && state.boards.length === 0;
+    const hasRoomParam = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('room');
+    const auto = !isCollab && !hasRoomParam && !readDismissed() && state.boards.length === 0;
     if (!auto && !state.onboardingOpen) return;
     const raf = requestAnimationFrame(() => {
       if (auto) {
@@ -244,7 +247,7 @@ export function Onboarding() {
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [session, state.boards.length, state.onboardingOpen, dispatch]);
+  }, [session, state.boards.length, state.onboardingOpen, dispatch, isCollab]);
 
   // 度量当前步骤的高亮目标
   const measure = useCallback(() => {

@@ -107,15 +107,15 @@ def start(base_dir):
     from flask import send_from_directory, request, Response
 
     # 覆盖 CSP：Android 端允许 data: URL（canvas 导出预览）和 blob:
-    # connect-src 需放行源站，供埋点直连兜底
+    # connect-src 需放行源站及联句 WSS；img-src 放行 https: 以加载南洋吟游头像
     @app.after_request
     def relax_csp_for_android(response):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self' data: blob:; "
-            "connect-src 'self' https://shi.sjtuguoxue.space https://checker.sjtuguoxue.space; "
+            "connect-src 'self' https://shi.sjtuguoxue.space wss://shi.sjtuguoxue.space https://checker.sjtuguoxue.space; "
             "style-src 'self' 'unsafe-inline'; "
             "script-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:"
+            "img-src 'self' data: blob: https:"
         )
         return response
 

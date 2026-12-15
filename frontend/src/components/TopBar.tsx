@@ -1,18 +1,32 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useBoardContext, useActiveBoard } from '../context/BoardContext';
-import { flattenTitle, PLACEHOLDER, getShiSentenceLen } from '../lib/types';
+import { useCollab } from '../context/CollabContext';
+import { flattenTitle, PLACEHOLDER, getShiSentenceLen, isPailvRule } from '../lib/types';
 import { shouldExcludeImagesFromImportExport, stripBoardsImageInspirations } from '../lib/inspirationImagePerf';
-import { Layers, Plus, ClipboardType, Check, Upload, Sun, Moon, Settings, ChevronRight, ChevronDown, X, BookOpen, Library, Lightbulb, SendHorizontal, ExternalLink, Download, FolderUp, ImageDown, ScrollText, FolderPlus, Pencil, FolderInput, ChevronUp, ArrowUpDown, ArrowDown, ArrowUp, ArrowDownAZ, Undo2, Redo2, FileText, Compass } from 'lucide-react';
+import { Layers, Plus, ClipboardType, Check, Upload, Sun, Moon, Settings, ChevronRight, ChevronDown, X, BookOpen, Library, Lightbulb, SendHorizontal, ExternalLink, Download, FolderUp, ImageDown, ScrollText, FolderPlus, Pencil, FolderInput, ChevronUp, ArrowUpDown, ArrowDown, ArrowUp, ArrowDownAZ, Undo2, Redo2, FileText, Compass, LogOut, Link2, Archive, RefreshCw } from 'lucide-react';
 import type { Board, SortMode } from '../lib/types';
 import { track } from '../lib/api';
 import { buildBoardMarkdown } from '../lib/markdownRoundTrip';
+import { buildRoomShareUrl } from '../lib/collabClient';
+import { NYYY_PROFILE_URL, clearCachedNyyyProfile } from '../lib/nyyyAuth';
+import { AvatarStack } from './AvatarStack';
 import { ExportPreview } from './ExportPreview';
 import { MetadataPopover } from './MetadataPopover';
 import { UploadModal } from './UploadModal';
 
-function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onExportMarkdown: () => void }) {
+function SettingsModal({
+  onClose,
+  onExportMarkdown,
+  initialSection = null,
+  isCollab = false,
+}: {
+  onClose: () => void;
+  onExportMarkdown: () => void;
+  initialSection?: string | null;
+  isCollab?: boolean;
+}) {
   const { state, dispatch } = useBoardContext();
-  const [openSection, setOpenSection] = useState<string | null>(null);
+  const [openSection, setOpenSection] = useState<string | null>(initialSection);
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const [defaultAuthor, setDefaultAuthor] = useState(() => localStorage.getItem('default_author') ?? '');
   const [legacyIdEnabled, setLegacyIdEnabled] = useState(() => localStorage.getItem('fangcun_legacy_id') === '1');
@@ -24,12 +38,15 @@ function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onE
   const [exportDate, setExportDate] = useState(() => localStorage.getItem('fangcun_export_date') !== '0');
   const toggle = (id: string) => setOpenSection(prev => prev === id ? null : id);
 
+  const localBoardCount = state.boards.filter(b => !b.id.startsWith('collab:')).length;
+
   function handleExport() {
+    const localBoards = state.boards.filter(b => !b.id.startsWith('collab:'));
     const data: Record<string, unknown> = {
       version: 1,
       app: 'fangcun',
       exportedAt: new Date().toISOString(),
-      boards: shouldExcludeImagesFromImportExport() ? stripBoardsImageInspirations(state.boards) : state.boards,
+      boards: shouldExcludeImagesFromImportExport() ? stripBoardsImageInspirations(localBoards) : localBoards,
     };
     if (state.folders.length > 0) {
       data.folders = state.folders;
@@ -59,7 +76,7 @@ function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onE
       a.click();
       URL.revokeObjectURL(url);
     }
-    track('export_boards', { count: state.boards.length });
+    track('export_boards', { count: localBoards.length });
   }
 
   function handleImport(e: React.ChangeEvent<HTMLInputElement>) {
@@ -119,8 +136,9 @@ function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onE
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5">分步介绍顶部按钮、创作网格、字典与韵部面板</p>
             </div>
             <button
+              disabled={isCollab}
               onClick={() => { dispatch({ type: 'SET_ONBOARDING', open: true }); onClose(); }}
-              className="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white font-medium hover:opacity-90 transition-opacity"
+              className="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white font-medium hover:opacity-90 transition-opacity disabled:opacity-40 disabled:pointer-events-none"
             >
               重新开始
             </button>
@@ -223,27 +241,37 @@ function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onE
           <div className="flex gap-2">
             <button
               onClick={handleExport}
-              disabled={state.boards.length === 0}
+              disabled={localBoardCount === 0}
               className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--accent-light)] text-[var(--accent)] font-medium text-sm hover:opacity-80 transition-opacity disabled:opacity-40"
             >
               <Download size={14} /> 导出全部画板
             </button>
-            <label className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--accent-light)] text-[var(--accent)] font-medium text-sm hover:opacity-80 transition-opacity cursor-pointer">
+            <label className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--accent-light)] text-[var(--accent)] font-medium text-sm transition-opacity ${isCollab ? 'opacity-40 pointer-events-none' : 'hover:opacity-80 cursor-pointer'}`}>
               <FolderUp size={14} /> 导入画板
-              <input type="file" accept=".json" onChange={handleImport} className="hidden" />
+              <input type="file" accept=".json" disabled={isCollab} onChange={handleImport} className="hidden" />
             </label>
           </div>
           <p className="text-xs text-[var(--text-muted)]">导出为 JSON 文件，可在其他设备导入恢复。导入时自动跳过已存在的画板。</p>
           {importMsg && <p className="text-xs font-medium text-[var(--accent)]">{importMsg}</p>}
           <button
             onClick={onExportMarkdown}
-            disabled={state.boards.length === 0}
+            disabled={localBoardCount === 0}
             className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--border)] text-[var(--text-secondary)] text-sm hover:bg-[var(--accent-light)] hover:text-[var(--accent)] transition-colors disabled:opacity-40"
           >
             <FileText size={14} /> 导出全部画板为 Markdown
           </button>
           <div className="border-t border-[var(--border)] pt-3">
-            <label className="text-[10px] text-[var(--text-secondary)] mb-1 block">API Key（上传南洋吟游）</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[10px] text-[var(--text-secondary)]">API Key（南洋吟游 / 联句）</label>
+              <a
+                href={NYYY_PROFILE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-0.5 text-[10px] text-[var(--accent)] hover:underline"
+              >
+                获取 Key <ExternalLink size={10} />
+              </a>
+            </div>
             <div className="flex gap-1.5">
               <input
                 type="password"
@@ -251,6 +279,7 @@ function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onE
                 onChange={e => {
                   const v = e.target.value;
                   setApiKey(v);
+                  clearCachedNyyyProfile();
                   if (v) localStorage.setItem('fangcun_sk', v);
                   else localStorage.removeItem('fangcun_sk');
                 }}
@@ -260,7 +289,7 @@ function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onE
               {apiKey && (
                 <button
                   className="shrink-0 text-[10px] text-[var(--text-muted)] hover:text-red-500 transition-colors px-1.5"
-                  onClick={() => { setApiKey(''); localStorage.removeItem('fangcun_sk'); }}
+                  onClick={() => { setApiKey(''); clearCachedNyyyProfile(); localStorage.removeItem('fangcun_sk'); }}
                 >清除</button>
               )}
             </div>
@@ -288,6 +317,7 @@ function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onE
           </a>
           <p className="font-medium text-[var(--text)] pt-1">更新日志</p>
           <ul className="list-disc pl-4 space-y-1">
+            <li>v3.2.0 (12-15) — 新增多人「联句」共享画板：支持五排/七排实时协作、按联段自动锁定、在线诗友感知、每联作者头像标注、错行排版导出图片与一键归档分发；房主可在画板列表「共享画板」文件夹中管理活跃画板</li>
             <li>v3.1 (12-14) — 新增排律支持（五排、七排，支持任意 3–200 联动态增删联与粘贴自动扩联）</li>
             <li>维护更新 (11-28) — 修参考站「查字」查询超时：五部韵书的音韵地位合并为一次请求，查过的字本地缓存，改字时自动取消旧请求；失败不再误显示「未收录」</li>
             <li>v3.0.3 (11-16) — 导出图片：标题可手动换行、可选择横排（默认竖排），竖排西文按词旋转；导出选项随画板记忆</li>
@@ -472,14 +502,20 @@ function SettingsModal({ onClose, onExportMarkdown }: { onClose: () => void; onE
 }
 
 // 统一 topbar 图标按钮样式（画板选择/元数据/导出/其余图标按钮共用）
-const ICON_BTN_CLS = 'w-8 h-8 rounded-lg border border-[var(--border)] flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--accent-light)] hover:text-[var(--accent)] transition-colors';
+const ICON_BTN_CLS = 'w-8 h-8 shrink-0 rounded-lg border border-[var(--border)] flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--accent-light)] hover:text-[var(--accent)] transition-colors';
 
 export function TopBar() {
   const { state, dispatch, canUndo, canRedo } = useBoardContext();
+  const collab = useCollab();
   const board = useActiveBoard();
   const [dropOpen, setDropOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitSection, setSettingsInitSection] = useState<string | null>(null);
+  const [presenceOpen, setPresenceOpen] = useState(false);
+  const [confirmArchiveOpen, setConfirmArchiveOpen] = useState(false);
+  const [hostedCollapsed, setHostedCollapsed] = useState(() => localStorage.getItem('fangcun_collab_folder_collapsed') === '1');
   const [showExport, setShowExport] = useState(false);
   const [metaOpen, setMetaOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -490,17 +526,32 @@ export function TopBar() {
     return false;
   });
 
+  // 响应外部跳转到设置→API Key 的请求
+  useEffect(() => {
+    if (collab.settingsRequest.nonce > 0) {
+      setSettingsInitSection(collab.settingsRequest.section);
+      setSettingsOpen(true);
+    }
+  }, [collab.settingsRequest]);
+
   // UX 统一：画板选择 / 元数据 / 导出菜单 三弹层共用同一交互——
   // 单一全屏遮罩置于 header 首子元素（DOM 最前、低层），使其它 topbar
   // 按钮始终可 hover/点击（点击自动收起当前弹层），不再各自用高 z 遮罩挡按钮。
   const closeMenus = () => {
-    setDropOpen(false); setMetaOpen(false); setExportMenuOpen(false);
+    setDropOpen(false); setMetaOpen(false); setExportMenuOpen(false); setPresenceOpen(false);
     setMovingBoardId(null); setSortMenuFor(null); setSortMenuPos(null);
   };
-  const toggleDrop = () => { setMetaOpen(false); setExportMenuOpen(false); setDropOpen(v => !v); };
-  const toggleMeta = () => { setDropOpen(false); setExportMenuOpen(false); setMetaOpen(v => !v); };
-  const toggleExport = () => { setDropOpen(false); setMetaOpen(false); setExportMenuOpen(v => !v); };
-  const anyMenuOpen = dropOpen || metaOpen || exportMenuOpen;
+  const toggleDrop = () => {
+    setMetaOpen(false); setExportMenuOpen(false); setPresenceOpen(false);
+    setDropOpen(v => {
+      const next = !v;
+      if (next) void collab.refreshHostedRooms();
+      return next;
+    });
+  };
+  const toggleMeta = () => { setDropOpen(false); setExportMenuOpen(false); setPresenceOpen(false); setMetaOpen(v => !v); };
+  const toggleExport = () => { setDropOpen(false); setMetaOpen(false); setPresenceOpen(false); setExportMenuOpen(v => !v); };
+  const anyMenuOpen = dropOpen || metaOpen || exportMenuOpen || presenceOpen;
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -789,7 +840,7 @@ export function TopBar() {
         .filter(f => f.parentId === parentId)
         .sort((a, b) => a.order - b.order);
       const boards = sortBoards(
-        state.boards.filter(b => (b.folderId ?? null) === parentId),
+        state.boards.filter(b => !b.id.startsWith('collab:') && (b.folderId ?? null) === parentId),
         sortMode,
       );
 
@@ -815,9 +866,16 @@ export function TopBar() {
           date: localStorage.getItem('fangcun_export_date') !== '0',
         }, state.validations)
       : `${flattenTitle(board.title)}\n${buildText()}`;
+    const isLianjuBoard = collab.isCollab || (
+      board.genre === 'Shi' &&
+      board.sections.length === 1 &&
+      isPailvRule(board.sections[0].ruleName) &&
+      Array.isArray(board.sections[0].charAuthors) &&
+      board.sections[0].charAuthors.some(Boolean)
+    );
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
-      track('copy_text');
+      track('copy_text', isLianjuBoard ? { mode: 'lianju' } : undefined);
       setTimeout(() => { setCopied(false); setExportMenuOpen(false); }, 1000);
     });
   };
@@ -862,13 +920,22 @@ export function TopBar() {
 
   return (
     <header
-      className="h-12 border-b border-[var(--border)] bg-[var(--bg-card)] flex items-center px-3 gap-2 shrink-0 relative z-40"
+      className="h-12 border-b border-[var(--border)] bg-[var(--bg-card)] flex items-center px-2 sm:px-3 gap-1.5 sm:gap-2 shrink-0 relative z-40"
       style={safeTop ? { height: 48 + safeTop, paddingTop: safeTop } : undefined}
     >
       {/* 共享遮罩：三弹层统一。置于 header 首子元素（低层），其它按钮在其上仍可 hover/click */}
       {anyMenuOpen && <div className="fixed inset-0" onClick={closeMenus} />}
 
-      {/* 画板切换 */}
+      {/* 画板切换（联句模式下改为「退出」） */}
+      {collab.isCollab ? (
+        <button
+          onClick={() => { closeMenus(); collab.leaveLianjuRoom(); }}
+          className={ICON_BTN_CLS}
+          title="退出联句"
+        >
+          <LogOut size={15} className="rotate-180" />
+        </button>
+      ) : (
       <div className="relative">
         <button
           onClick={toggleDrop}
@@ -933,15 +1000,74 @@ export function TopBar() {
                 </div>
               )}
               <div className="border-b border-[var(--border)] my-0.5" />
+              {/* 房主活跃共享画板文件夹（按创建时间降序） */}
+              {collab.hostedRooms.length > 0 && (
+                <div>
+                  <div
+                    className="group flex items-center px-2 py-1 text-sm cursor-pointer bg-[color-mix(in_srgb,var(--text)_3.5%,transparent)] hover:bg-[var(--accent-light)] transition-colors rounded-lg"
+                    style={{ paddingLeft: '12px', margin: 4 }}
+                    onClick={() => {
+                      setHostedCollapsed(prev => {
+                        const next = !prev;
+                        localStorage.setItem('fangcun_collab_folder_collapsed', next ? '1' : '0');
+                        return next;
+                      });
+                    }}
+                  >
+                    {hostedCollapsed
+                      ? <ChevronRight size={12} className="shrink-0 text-[var(--text-muted)]" />
+                      : <ChevronDown size={12} className="shrink-0 text-[var(--text-muted)]" />}
+                    <span className="flex-1 ml-1 text-[13px] truncate">共享画板</span>
+                    <span className="text-[11px] text-[var(--text-muted)] pr-1">{collab.hostedRooms.length}</span>
+                  </div>
+                  {!hostedCollapsed && (
+                    <div>
+                      {collab.hostedRooms.map(r => (
+                        <div key={r.room_id} style={{ paddingLeft: '16px' }}>
+                          <div
+                            className="group flex items-center justify-between px-3 py-1.5 text-sm cursor-pointer hover:bg-[var(--accent-light)] transition-colors"
+                            onClick={() => {
+                              setDropOpen(false);
+                              void collab.joinLianjuRoom(r.room_id, undefined, 'folder');
+                            }}
+                          >
+                            <div className="truncate flex-1 mr-2">
+                              <div className="truncate text-[13px]">{r.title || `${r.rule_name}联句`}</div>
+                              <div className="text-[11px] text-[var(--text-muted)]">
+                                {r.rule_name} · 建{fmt(r.created_at)}{r.online_count > 0 ? ` · ${r.online_count}人在线` : ''}
+                              </div>
+                            </div>
+                            <button
+                              className="w-5 h-5 rounded flex items-center justify-center shrink-0 text-[var(--text-muted)] hover:text-[var(--accent)] opacity-0 group-hover:opacity-100 touch-show transition-opacity"
+                              onClick={e => {
+                                e.stopPropagation();
+                                track('collab_share', { via: 'folder' });
+                                const url = buildRoomShareUrl(r.room_id);
+                                navigator.clipboard.writeText(url)
+                                  .then(() => collab.showToast('已复制共享画板链接'))
+                                  .catch(() => collab.showToast(`请手动复制链接：${url}`, 5000));
+                              }}
+                              title="复制共享画板链接"
+                            >
+                              <Link2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
               {/* Tree */}
               {renderFolderTree(null, 0)}
-              {state.boards.length === 0 && state.folders.length === 0 && (
+              {state.boards.length === 0 && state.folders.length === 0 && collab.hostedRooms.length === 0 && (
                 <div className="px-3 py-2 text-sm text-[var(--text-muted)]">暂无画板</div>
               )}
             </div>
           </>
         )}
       </div>
+      )}
 
       {/* 元数据（日期/序/脚注） */}
       {board && (
@@ -957,8 +1083,8 @@ export function TopBar() {
         </div>
       )}
 
-      {/* 撤销/重做 */}
-      {board && (
+      {/* 撤销/重做（联句模式下隐藏，给同步状态留位） */}
+      {board && !collab.isCollab && (
         <>
           <button
             className={`w-8 h-8 rounded-lg border border-[var(--border)] flex items-center justify-center transition-colors ${canUndo ? 'text-[var(--text-muted)] hover:bg-[var(--accent-light)] hover:text-[var(--accent)]' : 'text-[var(--text-muted)] opacity-30 pointer-events-none'}`}
@@ -986,9 +1112,84 @@ export function TopBar() {
         {dark ? <Sun size={15} /> : <Moon size={15} />}
       </button>
 
+      {/* 联句同步状态指示（仿飞书文档，by 人；无边框，精确到秒） */}
+      {collab.isCollab && (() => {
+        const st = collab.status;
+        const dotCls =
+          st === 'synced'
+            ? 'bg-emerald-500'
+            : st === 'disconnected'
+            ? 'bg-rose-500'
+            : 'bg-amber-400 animate-pulse';
+        const timeText = collab.lastSyncAt
+          ? new Date(collab.lastSyncAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+          : '';
+        const label =
+          st === 'synced'
+            ? (timeText ? `已同步 ${timeText}` : '已同步')
+            : st === 'syncing'
+            ? '同步中…'
+            : st === 'reconnecting'
+            ? '重连中…'
+            : st === 'connecting'
+            ? '连接中…'
+            : '已断开';
+        return (
+          <button
+            type="button"
+            onClick={() => { if (st === 'disconnected') collab.reconnect(); }}
+            className={`flex items-center gap-1.5 px-1.5 h-7 text-[11px] text-[var(--text-muted)] shrink-0 ${st === 'disconnected' ? 'hover:text-[var(--accent)] cursor-pointer' : 'cursor-default'}`}
+            title={st === 'disconnected' ? '点击重新连接' : `联句同步状态：${label}`}
+          >
+            <span className={`w-2 h-2 rounded-full shrink-0 ${dotCls}`} />
+            <span className="hidden sm:inline whitespace-nowrap tabular-nums">{label}</span>
+            {st === 'disconnected' && <RefreshCw size={11} className="shrink-0" />}
+          </button>
+        );
+      })()}
+
       <div className="flex-1" />
 
-      {/* 格律参考（韵书/词谱/诗格/教程 静态页） */}
+      {/* 联句在线同好头像（half-shared 感知层；无边框，头像稍放大，仍可点） */}
+      {collab.isCollab && collab.presence.length > 0 && (
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setDropOpen(false); setMetaOpen(false); setExportMenuOpen(false);
+              setPresenceOpen(v => !v);
+            }}
+            className="h-8 px-1 rounded-lg hover:bg-[var(--accent-light)] transition-colors flex items-center shrink-0"
+            title={`当前 ${collab.presence.length} 人在线`}
+          >
+            <span className="flex sm:hidden">
+              <AvatarStack authors={collab.presence} maxVisible={2} size={22} />
+            </span>
+            <span className="hidden sm:flex">
+              <AvatarStack authors={collab.presence} maxVisible={4} size={24} />
+            </span>
+          </button>
+          {presenceOpen && (
+            <div className="absolute right-0 top-10 z-50 w-48 border border-[var(--border)] rounded-lg shadow-lg py-2 px-2.5 space-y-1.5" style={{ backgroundColor: 'var(--bg-card)' }}>
+              <div className="text-[10px] text-[var(--text-muted)] px-1">在线诗友（{collab.presence.length}）</div>
+              <div className="max-h-52 overflow-y-auto space-y-1">
+                {collab.presence.map(u => (
+                  <div key={u.id} className="flex items-center gap-2 px-1 py-1 rounded text-xs">
+                    <AvatarStack authors={[u]} maxVisible={1} size={20} />
+                    <span className="truncate flex-1 text-[var(--text)]">{u.name}</span>
+                    {u.isHost && (
+                      <span className="text-[10px] px-1.5 py-px rounded bg-[var(--accent-light)] text-[var(--accent)] shrink-0">房主</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 格律参考（联句模式下隐藏，给同步状态留位） */}
+      {!collab.isCollab && (
       <button
         className={ICON_BTN_CLS}
         onClick={() => { closeMenus(); window.location.href = '/ref/index.html'; track('open_ref'); }}
@@ -997,11 +1198,12 @@ export function TopBar() {
       >
         <Library size={15} />
       </button>
+      )}
 
       {/* 设置 */}
       <button
         className={ICON_BTN_CLS}
-        onClick={() => { closeMenus(); setSettingsOpen(true); }}
+        onClick={() => { closeMenus(); setSettingsInitSection(null); setSettingsOpen(true); }}
         title="设置"
         data-onb="onb-settings"
       >
@@ -1027,44 +1229,130 @@ export function TopBar() {
                   {copied ? <Check size={14} className="text-emerald-600" /> : <ClipboardType size={14} />}
                   <span>复制文字</span>
                 </button>
-                {(board.genre === 'Free'
-                  ? (board.sections[0]?.lines ?? []).some(l => l.trim())
-                  : board.sections.every(s => !s.poemChars.includes(PLACEHOLDER))
-                ) && (
-                  <>
-                    <button
-                      className="w-full text-left px-3 py-2 text-sm flex items-center gap-2 hover:bg-[var(--accent-light)] transition-colors"
-                      onClick={() => { setShowExport(true); setExportMenuOpen(false); }}
-                    >
-                      <ImageDown size={14} />
-                      <span>导出图片</span>
-                    </button>
-                    <button
-                        className="w-full text-left px-3 py-2 text-sm flex items-center gap-2 hover:bg-[var(--accent-light)] transition-colors"
-                        onClick={() => { setShowUpload(true); setExportMenuOpen(false); }}
-                      >
-                        <Upload size={14} />
-                        <span>上传南洋吟游</span>
-                      </button>
-                  </>
+                {(() => {
+                  const allFilled = board.genre === 'Free'
+                    ? (board.sections[0]?.lines ?? []).some(l => l.trim())
+                    : board.sections.every(s => !s.poemChars.includes(PLACEHOLDER));
+                  const canUpload = !collab.isCollab && allFilled;
+                  return (
+                    <>
+                      {allFilled && (
+                        <button
+                          className="w-full text-left px-3 py-2 text-sm flex items-center gap-2 hover:bg-[var(--accent-light)] transition-colors"
+                          onClick={() => { setShowExport(true); setExportMenuOpen(false); }}
+                        >
+                          <ImageDown size={14} />
+                          <span>导出图片</span>
+                        </button>
+                      )}
+                      {canUpload && (
+                        <button
+                          className="w-full text-left px-3 py-2 text-sm flex items-center gap-2 hover:bg-[var(--accent-light)] transition-colors"
+                          onClick={() => { setShowUpload(true); setExportMenuOpen(false); }}
+                        >
+                          <Upload size={14} />
+                          <span>上传南洋吟游</span>
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
+                {collab.isCollab && collab.isHost && (
+                  <button
+                    className="w-full text-left px-3 py-2 text-sm flex items-center gap-2 text-[var(--accent)] border-t border-[var(--border)] hover:bg-[var(--accent-light)] transition-colors font-medium"
+                    onClick={() => { setExportMenuOpen(false); setConfirmArchiveOpen(true); }}
+                  >
+                    <Archive size={14} />
+                    <span>归档</span>
+                  </button>
                 )}
               </div>
           )}
         </div>
       )}
 
-      {/* 新建按钮 */}
-      <button
-        className={ICON_BTN_CLS}
-        onClick={() => { closeMenus(); dispatch({ type: 'SHOW_GENRE_SELECTOR', show: true }); }}
-        title="新建画板"
-        data-onb="onb-new"
-      >
-        <Plus size={18} />
-      </button>
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} onExportMarkdown={handleExportMarkdown} />}
+      {/* 新建按钮（联句模式下改为「分享链接」+ 刚创建时锚定气泡引导） */}
+      {collab.isCollab && collab.roomId ? (() => {
+        const copyShareLink = () => {
+          closeMenus();
+          collab.dismissShareLinkHint();
+          track('collab_share', { via: 'topbar' });
+          const url = buildRoomShareUrl(collab.roomId!);
+          navigator.clipboard.writeText(url).then(() => {
+            setShareCopied(true);
+            collab.showToast('已复制共享画板链接');
+            setTimeout(() => setShareCopied(false), 1500);
+          }).catch(() => {
+            collab.showToast(`请手动复制链接：${url}`, 5000);
+          });
+        };
+        return (
+          <div className="relative">
+            <button
+              className={`${ICON_BTN_CLS} ${collab.shareLinkHint ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-light)] ring-2 ring-[var(--accent)]/30' : ''}`}
+              onClick={copyShareLink}
+              title="分享共享画板链接"
+            >
+              {shareCopied ? <Check size={15} className="text-emerald-600" /> : <Link2 size={16} />}
+            </button>
+            {collab.shareLinkHint && (
+              <div
+                onClick={copyShareLink}
+                className="absolute right-0 top-10 z-50 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs whitespace-nowrap shadow-lg cursor-pointer hover:opacity-95 transition-opacity"
+              >
+                <div className="absolute -top-1.5 right-3 w-3 h-3 bg-[var(--accent)] rotate-45" />
+                <span className="relative">点击复制共享画板链接</span>
+              </div>
+            )}
+          </div>
+        );
+      })() : (
+        <button
+          className={ICON_BTN_CLS}
+          onClick={() => { closeMenus(); dispatch({ type: 'SHOW_GENRE_SELECTOR', show: true }); }}
+          title="新建画板"
+          data-onb="onb-new"
+        >
+          <Plus size={18} />
+        </button>
+      )}
+      {settingsOpen && (
+        <SettingsModal
+          onClose={() => { setSettingsOpen(false); setSettingsInitSection(null); }}
+          onExportMarkdown={handleExportMarkdown}
+          initialSection={settingsInitSection}
+          isCollab={collab.isCollab}
+        />
+      )}
       {showExport && <ExportPreview onClose={() => setShowExport(false)} />}
       {showUpload && <UploadModal onClose={() => setShowUpload(false)} />}
+      {confirmArchiveOpen && (
+        <div className="fixed inset-0 bg-[var(--overlay)] z-[65] flex items-center justify-center p-4" onClick={() => setConfirmArchiveOpen(false)}>
+          <div className="bg-[var(--bg-card)] rounded-2xl shadow-[var(--shadow)] w-full max-w-xs p-5 space-y-4" onClick={e => e.stopPropagation()}>
+            <h3 className="text-base font-semibold text-[var(--text)]">归档联句？</h3>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              归档后将关闭共享画板，自动填入作者与创建日期，并为所有成员另存到本地画板。
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                className="px-3 py-1.5 text-xs rounded-lg border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--accent-light)]"
+                onClick={() => setConfirmArchiveOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                className="px-4 py-1.5 text-xs rounded-lg bg-[var(--accent)] text-white font-medium hover:opacity-90"
+                onClick={() => {
+                  setConfirmArchiveOpen(false);
+                  collab.archiveLianjuRoom();
+                }}
+              >
+                归档
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

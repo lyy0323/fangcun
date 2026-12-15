@@ -27,6 +27,23 @@ export function loadBoards(): Board[] {
         delete legacy.poemChars;
         delete legacy.candidatesMap;
       }
+      // 兼容并校验联句逐字署名字段（长度与 poemChars 对齐）
+      for (const sec of b.sections) {
+        if (Array.isArray(sec.charAuthors)) {
+          const targetLen = sec.poemChars?.length ?? sec.charCount ?? 0;
+          if (sec.charAuthors.length !== targetLen) {
+            const aligned = Array<string | null>(targetLen).fill(null);
+            for (let i = 0; i < Math.min(targetLen, sec.charAuthors.length); i++) {
+              const v = sec.charAuthors[i];
+              aligned[i] = typeof v === 'string' && v ? v : null;
+            }
+            sec.charAuthors = aligned;
+          }
+        }
+        if (sec.authorProfiles && typeof sec.authorProfiles !== 'object') {
+          delete sec.authorProfiles;
+        }
+      }
     }
     return boards;
   } catch {

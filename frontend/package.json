@@ -1,7 +1,7 @@
 {
   "name": "frontend",
   "private": true,
-  "version": "3.1.0",
+  "version": "3.2.0",
   "type": "module",
   "scripts": {
     "dev": "node scripts/sync-pages.mjs && vite",
@@ -9,6 +9,7 @@
     "check:md": "node scripts/check-markdown-roundtrip.mjs",
     "check:upload": "node scripts/check-upload-sequence.mjs",
     "check:titles": "node scripts/check-sequence-title.mjs",
+    "check:collab": "node scripts/check-collab-core.mjs",
     "build": "node scripts/sync-pages.mjs && tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview"

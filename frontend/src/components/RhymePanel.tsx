@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useBoardContext, useActiveBoard } from '../context/BoardContext';
+import { useCollab } from '../context/CollabContext';
 import { rhymeLookup, rhymeList, charLookup, track } from '../lib/api';
 import type { RhymeLookupResult } from '../lib/types';
 import { isShangguyunBook, normalizeBookKey } from '../lib/types';
@@ -7,6 +8,7 @@ import { RefreshCw, RotateCcw, ChevronDown } from 'lucide-react';
 
 export function RhymePanel() {
   const { state, dispatch } = useBoardContext();
+  const { isCollab } = useCollab();
   const board = useActiveBoard();
   const validation = state.validations[state.activeSectionIndex] ?? null;
 
@@ -177,7 +179,16 @@ export function RhymePanel() {
       .catch(() => {});
   };
 
-  const bookOptions = board?.genre === 'Shi'
+  // 共享画板（含联句）默认开放全部韵书，不做体裁限制
+  const bookOptions = isCollab
+    ? [
+        { value: 'Pingshuiyun', label: '平水韵' },
+        { value: 'Cilinzhengyun', label: '词林正韵' },
+        { value: 'Zhonghua_Tongyun', label: '中华通韵' },
+        { value: 'ShangguyunShijing', label: '上古诗经韵' },
+        { value: 'ShangguyunChuci', label: '上古楚辞韵' },
+      ]
+    : board?.genre === 'Shi'
     ? [{ value: 'Pingshuiyun', label: '平水韵' }, { value: 'Zhonghua_Tongyun', label: '中华通韵' }, { value: 'ShangguyunShijing', label: '上古诗经韵' }, { value: 'ShangguyunChuci', label: '上古楚辞韵' }]
     : board?.genre === 'Ci'
     ? [{ value: 'Cilinzhengyun', label: '词林正韵' }, { value: 'Zhonghua_Tongyun', label: '中华通韵' }, { value: 'ShangguyunShijing', label: '上古诗经韵' }, { value: 'ShangguyunChuci', label: '上古楚辞韵' }]

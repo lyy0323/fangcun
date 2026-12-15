@@ -337,7 +337,9 @@ export function resolveAspectRatio(minH: number): AspectRatio {
 
 /** 预计算内容所需最小高度（不含 canvas 对齐） */
 export function computeMinHeight(data: ExportData): number {
-  const { lines, charCount, genre, date, preface, footnote, author } = data;
+  const { lines, charCount, genre, date, preface, footnote, author, lianjuRows } = data;
+  const isLianju = !!lianjuRows && lianjuRows.length > 0;
+  const effectiveAuthor = isLianju ? '' : author;
   const maxLineLen = genre !== 'Shi' ? Math.max(...lines.map(l => [...l].length), 1) : 0;
   const { fontSize, lineHeight } =
     genre !== 'Shi' ? getCiFontConfig(lines.length, maxLineLen) : getShiFontConfig(charCount);
@@ -356,9 +358,10 @@ export function computeMinHeight(data: ExportData): number {
 
   const titleBlockH = measureTitleBlockHeight(data.title, data.titleOrientation);
   const titleRegionH = TITLE_PAD_TOP + titleBlockH;
-  const paraBreaks = data.align === 'justify' ? lines.filter(l => l === '').length : 0;
-  const poemTotalH = lines.length * lineHeight - paraBreaks * lineHeight * 0.2;
-  const authorH = author ? 40 : 0;
+  const rowCount = isLianju ? lianjuRows!.length : lines.length;
+  const paraBreaks = !isLianju && data.align === 'justify' ? lines.filter(l => l === '').length : 0;
+  const poemTotalH = rowCount * lineHeight - paraBreaks * lineHeight * 0.2;
+  const authorH = effectiveAuthor ? 40 : 0;
   const belowPoemPad = lineHeight + footerH + authorH + 70;
   const contentH = prefaceH + poemTotalH + belowPoemPad;
   const minGap = MIN_GAP + ((data.sectionCount ?? 1) > 1 || genre === 'Free' ? lineHeight * 2 : 0);
@@ -1219,6 +1222,14 @@ function drawFooter(
 
 export type TextAlign = 'left' | 'center' | 'right' | 'justify';
 
+export interface LianjuExportRow {
+  /** 'out'（出句，左半行）或 'dui'（对句，右半行，对齐前一行标点之后） */
+  slot: 'out' | 'dui';
+  text: string;
+  /** 灰色小字加括号展示的作者串（不含括号，最多 2 人以顿号连接） */
+  authorLabel?: string;
+}
+
 export interface ExportData {
   title: string;
   /** 标题排向，默认竖排 */
@@ -1239,10 +1250,14 @@ export interface ExportData {
   titleLines?: Set<number>;
   metaLines?: Set<number>;
   align?: TextAlign;
+  /** 联句错行排版数据（设置时自动隐藏底部署名） */
+  lianjuRows?: LianjuExportRow[];
 }
 
 export function renderToCanvas(data: ExportData): HTMLCanvasElement {
-  const { title, lines, charCount, genre, theme, date, preface, footnote, author } = data;
+  const { title, lines, charCount, genre, theme, date, preface, footnote, lianjuRows } = data;
+  const isLianju = !!lianjuRows && lianjuRows.length > 0;
+  const author = isLianju ? '' : data.author;
   const colors = THEMES[theme];
   const maxLineLen = genre !== 'Shi' ? Math.max(...lines.map(l => [...l].length)) : 0;
   const { fontSize, lineHeight } =
@@ -1264,8 +1279,9 @@ export function renderToCanvas(data: ExportData): HTMLCanvasElement {
 
   const titleBlockH = measureTitleBlockHeight(title, data.titleOrientation);
   const titleRegionH = TITLE_PAD_TOP + titleBlockH;
-  const paraBreaks = data.align === 'justify' ? lines.filter(l => l === '').length : 0;
-  const poemTotalH = lines.length * lineHeight - paraBreaks * lineHeight * 0.2;
+  const rowCount = isLianju ? lianjuRows!.length : lines.length;
+  const paraBreaks = !isLianju && data.align === 'justify' ? lines.filter(l => l === '').length : 0;
+  const poemTotalH = rowCount * lineHeight - paraBreaks * lineHeight * 0.2;
   const authorH = author ? 40 : 0;  // 署名行高度
   const belowPoemPad = lineHeight + footerH + authorH + 70;
   const contentH = prefaceH + poemTotalH + belowPoemPad;
@@ -1366,7 +1382,11 @@ export function renderToCanvas(data: ExportData): HTMLCanvasElement {
   }
 
   // ---- 诗句 ----
-  drawPoemLines(ctx, lines, colors, fontSize, lineHeight, poemTopBound + prefaceH, poemBottomLimit, genre, data.titleLines, data.align, data.metaLines);
+  if (isLianju) {
+    drawLianjuLines(ctx, lianjuRows!, colors, fontSize, lineHeight, poemTopBound + prefaceH, poemBottomLimit);
+  } else {
+    drawPoemLines(ctx, lines, colors, fontSize, lineHeight, poemTopBound + prefaceH, poemBottomLimit, genre, data.titleLines, data.align, data.metaLines);
+  }
 
   // ---- 署名（底部，格式 "- 署名 -"；诗居中，词左对齐） ----
   const authorY = watermarkY - 30;
@@ -1720,6 +1740,88 @@ function drawTextJustified(
     ctx.fillText(chars[i], curX, y);
     curX += widths[i] + gap;
   }
+}
+
+function measureSpacedWidth(ctx: CanvasRenderingContext2D, text: string, spacing: number): number {
+  const chars = [...text];
+  if (chars.length === 0) return 0;
+  let w = 0;
+  for (const ch of chars) w += ctx.measureText(ch).width;
+  return w + spacing * (chars.length - 1);
+}
+
+/**
+ * 联句错行排版绘制：
+ * - 奇数行（出句）：居于整联左半位置，句末紧跟灰色小字「（作者）」，后半句留白；
+ * - 偶数行（对句）：起始 X 严格对齐出句标点之后（不感知作者宽度），相当于从整联原位平移下来；
+ * - 末联对句若带末句作者，贴紧其后绘制（右侧不足时自动折到该句下方右对齐，防裁切）。
+ */
+function drawLianjuLines(
+  ctx: CanvasRenderingContext2D,
+  rows: LianjuExportRow[],
+  colors: ColorTheme,
+  fontSize: number,
+  lineHeight: number,
+  topY: number,
+  bottomLimit: number,
+) {
+  if (rows.length === 0) return;
+
+  const totalH = rows.length * lineHeight;
+  const available = bottomLimit - topY;
+  const actualLineH = totalH > available ? available / rows.length : lineHeight;
+  const actualTotalH = rows.length * actualLineH;
+  const startY = bottomLimit - actualTotalH;
+
+  const letterSpacing = fontSize * 0.12;
+  ctx.font = exportFont(400, fontSize);
+
+  const refOutText = rows[0]?.text ?? '';
+  const refDuiText = rows[1]?.text ?? refOutText;
+  const refOutW = measureSpacedWidth(ctx, refOutText, letterSpacing);
+  const refDuiW = measureSpacedWidth(ctx, refDuiText, letterSpacing);
+  const refFullW = refOutW + letterSpacing + refDuiW;
+
+  const centerX = W / 2 + fontSize * 0.5;
+  const coupletLeftX = centerX - refFullW / 2;
+  const secondHalfX = coupletLeftX + refOutW + letterSpacing;
+
+  const baseAuthorSize = Math.round(fontSize * 0.66);
+  const authorSpacing = baseAuthorSize * 0.06;
+
+  rows.forEach((row, i) => {
+    const y = startY + i * actualLineH + actualLineH / 2;
+    ctx.fillStyle = colors.text;
+    ctx.font = exportFont(400, fontSize);
+
+    const x = row.slot === 'out' ? coupletLeftX : secondHalfX;
+    drawTextLeft(ctx, row.text, x, y, letterSpacing);
+
+    if (row.authorLabel) {
+      const textW = measureSpacedWidth(ctx, row.text, letterSpacing);
+      const label = `（${row.authorLabel}）`;
+      let aSize = baseAuthorSize;
+      ctx.fillStyle = colors.muted;
+      ctx.font = exportFont(400, aSize);
+      let labelW = measureSpacedWidth(ctx, label, authorSpacing);
+      const startAuthorX = x + textW + fontSize * 0.25;
+      const rightLimit = W - 36;
+
+      if (startAuthorX + labelW <= rightLimit) {
+        drawTextLeft(ctx, label, startAuthorX, y + fontSize * 0.04, authorSpacing);
+      } else if (row.slot === 'out') {
+        // 出句行右半空余很宽，极端超长作者名略缩字号保持同行
+        const availW = Math.max(80, rightLimit - startAuthorX);
+        aSize = Math.max(16, Math.floor(aSize * (availW / labelW)));
+        ctx.font = exportFont(400, aSize);
+        drawTextLeft(ctx, label, startAuthorX, y + fontSize * 0.04, aSize * 0.05);
+      } else {
+        // 末联对句右侧空间不足（如七排长笔名）：右对齐落于该句下方，避免截断
+        labelW = measureSpacedWidth(ctx, label, authorSpacing);
+        drawTextRight(ctx, label, Math.min(rightLimit, x + textW), y + actualLineH * 0.6, authorSpacing);
+      }
+    }
+  });
 }
 
 function drawPoemLines(

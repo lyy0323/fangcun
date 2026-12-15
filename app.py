@@ -249,6 +249,11 @@ VALID_EVENTS = {
     # 参考站（/ref/*）埋点
     'ref_view', 'ref_back_to_app', 'ref_nav',
     'ref_char_lookup', 'ref_cipai_search', 'ref_cipai_open', 'ref_tutorial_section',
+    # 联句协同埋点
+    'collab_entry', 'collab_create', 'collab_share',
+    'collab_join', 'collab_join_fail',
+    'collab_first_write', 'collab_add_couplet', 'collab_lock_blocked',
+    'collab_archive', 'collab_archive_save',
 }
 
 @app.route("/api/_ping", methods=["POST"])

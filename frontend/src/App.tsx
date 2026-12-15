@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { BoardProvider } from './context/BoardContext';
+import { CollabProvider, useCollab } from './context/CollabContext';
 import { TopBar } from './components/TopBar';
+import { CollabModals } from './components/CollabModals';
 import { GridEditor } from './components/GridEditor';
 import { FreeEditor } from './components/FreeEditor';
 import { RhymePanel } from './components/RhymePanel';
@@ -64,6 +66,7 @@ function MobileDrawer({ side, open, onClose, title, children }: {
 
 function Layout() {
   const { state, dispatch } = useBoardContext();
+  const { isCollab } = useCollab();
   const board = useActiveBoard();
   const [mobilePanel, setMobilePanel] = useState<'left' | 'right' | null>(null);
   const ciyunHandled = useRef(false);
@@ -72,17 +75,21 @@ function Layout() {
   const safeTop = isAndroid ? Math.min((window as any).__STATUS_BAR_HEIGHT__ ?? 0, 24) : 0;
   const btnTop = 56 + safeTop; // 56px = top-14 default
 
-  // Undo/Redo keyboard shortcuts
+  // Undo/Redo keyboard shortcuts（联句模式下禁用撤销/重做）
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod || e.key !== 'z') return;
+      if (!mod || e.key.toLowerCase() !== 'z') return;
+      if (isCollab) {
+        e.preventDefault();
+        return;
+      }
       e.preventDefault();
       dispatch({ type: e.shiftKey ? 'REDO' : 'UNDO' });
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [dispatch]);
+  }, [dispatch, isCollab]);
 
   const togglePanel = (p: 'left' | 'right') => setMobilePanel(prev => prev === p ? null : p);
 
@@ -199,6 +206,7 @@ function Layout() {
           无画板，请点击右上角"+"新建
         </div>
       )}
+      <CollabModals />
     </div>
   );
 }
@@ -226,7 +234,9 @@ export default function App() {
 
   return (
     <BoardProvider>
-      <Layout />
+      <CollabProvider>
+        <Layout />
+      </CollabProvider>
     </BoardProvider>
   );
 }

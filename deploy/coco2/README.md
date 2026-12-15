@@ -37,7 +37,18 @@ SHIVA_API_TARGET=http://8.130.215.74 SHIVA_API_HOST=shiva-coco2.internal npm run
 - 更新数据/代码：把 checker 仓库的新版本铺到新 release 目录 `chown -R root:shiva`、目录 0750、文件 0640，切 `current` 软链后 `systemctl restart checker`。**checker 数据变化要两边同步**（Vercel 上的 checker 与 coco2 镜像），否则线上与本地结果不一致。
 - 回滚：`systemctl stop checker` + 把 `CHECKER_URL` 改回远端并重启 shiva。
 
-部署包只包含 app.py、dict_db.py、api_keys.py、static/docs.html、static/dashboard.html、static/config/t2s_map.json、生成词库与备份脚本。不得上传本机 .env、Neon 连接凭据或本机统计库。
+### 联句协同服务（collab.service）
+
+- 用途：承载方寸「联句」共享画布的 REST 与 WebSocket 协同通道，独立单进程 asyncio，不占用 `shiva` 同步 Gunicorn 线程池。
+- 依赖：直接安装进现有 `/opt/shiva/venv`：
+  ```sh
+  /opt/shiva/venv/bin/pip install -r /opt/shiva/current/requirements-collab.txt
+  ```
+- 服务：`deploy/coco2/collab.service`，监听 `127.0.0.1:5052`，复用 `shiva` 用户与 `/opt/shiva/current` 代码目录（需一并打包 `collab/` 与 `requirements-collab.txt`），数据落盘 `/var/lib/shiva/collab.sqlite3`（WAL 模式，30 天自动清理）；资源保护 `MemoryHigh=90M`、`MemoryMax=140M`、`CPUQuota=60%`。
+- Nginx：将 `deploy/coco2/collab-origin.conf` 安装至 `/etc/nginx/snippets/collab-origin.conf` 并在 `shi` HTTPS server 中 `include`，暴露 `https://shi.sjtuguoxue.space/__collab/` 与 `wss://shi.sjtuguoxue.space/__collab/ws/<roomId>`，`nginx -t && systemctl reload nginx`。
+- 校验：`curl -f https://shi.sjtuguoxue.space/__collab/api/_health`。
+
+部署包只包含 app.py、dict_db.py、api_keys.py、collab/、requirements-collab.txt、static/docs.html、static/dashboard.html、static/config/t2s_map.json、生成词库与备份脚本。不得上传本机 .env、Neon 连接凭据或本机统计库。
 
 首次发布：上传至新 release 目录，代码 root:shiva、文件 0640；词库构建默认 0600，需要调整组可读。安装本目录 systemd 和 Nginx 文件，通过 nginx -t 后 reload。切换 current 软链并启动 shiva；后续发布使用新 release 名称，保留旧目录以便回滚。健康检查应在进程启动后等待就绪，而非仅凭 systemctl active 判断。
 

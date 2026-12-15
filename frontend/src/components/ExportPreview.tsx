@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useBoardContext, useActiveBoard } from '../context/BoardContext';
-import { PLACEHOLDER, resolveAuthor, getShiSentenceLen } from '../lib/types';
+import { useCollab } from '../context/CollabContext';
+import { PLACEHOLDER, resolveAuthor, getShiSentenceLen, isPailvRule } from '../lib/types';
 import type { PoemSection, ValidationResult } from '../lib/types';
-import type { TextAlign } from '../lib/exportImage';
+import type { LianjuExportRow, TextAlign } from '../lib/exportImage';
+import { computeSegmentAvatarGroups } from '../lib/lianjuScopes';
 import {
   renderToCanvas,
   loadExportFonts,
@@ -25,6 +27,80 @@ import type { ThemeKey, FontKey, AspectRatio } from '../lib/exportImage';
 import type { Board, ExportPrefs, TitleOrientation } from '../lib/types';
 import { X, Download, Loader, Check, ImageIcon, Copy, ChevronLeft, ChevronRight } from 'lucide-react';
 
+
+// ============================================================================
+// 联句错行排版行构建（首句+作者 / 空白+对句 / 下联出句+作者 ...）
+// ============================================================================
+
+function buildLianjuExportRows(sec: PoemSection, validation: ValidationResult | null): LianjuExportRow[] {
+  const chars = sec.poemChars;
+  const rhymeSet = new Set(validation?.rhyme_positions ?? []);
+  const sentenceLen = getShiSentenceLen(sec.ruleName, sec.charCount);
+  const coupletLen = sentenceLen * 2;
+  const totalCouplets = Math.floor(chars.length / coupletLen);
+  const OPENING = new Set(['「', '《', '“', '‘']);
+
+  const getDisplayPunct = (gi: number): string => {
+    if (sec.punctOverrides && gi in sec.punctOverrides) return sec.punctOverrides[gi];
+    const posInCouplet = gi % coupletLen;
+    const isSentenceEnd = posInCouplet === sentenceLen - 1 || posInCouplet === coupletLen - 1;
+    if (!isSentenceEnd) return '';
+    // 无校验结果（如离线查看归档画板）时，对句末默认句号，出句末默认逗号
+    if (!validation || rhymeSet.size === 0) {
+      return posInCouplet === coupletLen - 1 ? '。' : '，';
+    }
+    return rhymeSet.has(gi) ? '。' : '，';
+  };
+
+  const formatSentence = (start: number, end: number, isDui: boolean): string => {
+    let text = '';
+    for (let i = start; i < end; i++) {
+      const am = sec.auxMarks?.[i];
+      if (am) { for (const m of am) { if (OPENING.has(m)) text += m; } }
+      text += chars[i] === PLACEHOLDER ? '□' : chars[i];
+      if (am) { for (const m of am) { if (!OPENING.has(m)) text += m; } }
+      text += getDisplayPunct(i);
+    }
+    const endCleared = !!(sec.punctOverrides && (end - 1) in sec.punctOverrides && sec.punctOverrides[end - 1] === '');
+    if (!endCleared && text && !/[，。、；：？！]$/.test(text)) {
+      text += isDui ? '。' : '，';
+    }
+    return text;
+  };
+
+  // 按联句锁定段统计作者（已按 主贡献者 > 更早出现 排序，avatars 最多 2 个）
+  const segGroups = computeSegmentAvatarGroups(
+    chars,
+    sec.charAuthors,
+    sec.authorProfiles,
+    sentenceLen,
+    sec.charCount,
+  );
+  const fmtAuthor = (segIdx: number): string | undefined => {
+    const names = (segGroups[segIdx]?.avatars ?? []).map(a => a.name).filter(Boolean);
+    return names.length > 0 ? names.join('、') : undefined;
+  };
+
+  const rows: LianjuExportRow[] = [];
+  for (let c = 0; c < totalCouplets; c++) {
+    const outStart = c * coupletLen;
+    const duiStart = outStart + sentenceLen;
+    const duiEnd = outStart + coupletLen;
+    // 出句行：第 0 联附首句作者(seg 0)；第 c(>=1) 联附「上联对句 + 本联出句」作者(seg c)
+    rows.push({
+      slot: 'out',
+      text: formatSentence(outStart, duiStart, false),
+      authorLabel: fmtAuthor(c),
+    });
+    // 对句行：对齐出句标点之后；仅末联对句附末句作者(seg totalCouplets)
+    rows.push({
+      slot: 'dui',
+      text: formatSentence(duiStart, duiEnd, true),
+      authorLabel: c === totalCouplets - 1 ? fmtAuthor(totalCouplets) : undefined,
+    });
+  }
+  return rows;
+}
 
 // ============================================================================
 // 从 Board 构建诗句行
@@ -258,6 +334,7 @@ interface ExportLoadState {
 
 export function ExportPreview({ onClose }: { onClose: () => void }) {
   const { state, dispatch } = useBoardContext();
+  const collab = useCollab();
   const board = useActiveBoard();
   const exportPrefs = board?.metadata?.exportPrefs ?? {};
   const [theme, setTheme] = useState<ThemeKey>(() => (exportPrefs.theme as ThemeKey) || '素白');
@@ -310,6 +387,17 @@ export function ExportPreview({ onClose }: { onClose: () => void }) {
   }, [syncThemeArrows, theme]);
 
   const isFree = board?.genre === 'Free';
+  const isLianjuExport = !!board &&
+    board.genre === 'Shi' &&
+    board.sections.length === 1 &&
+    isPailvRule(board.sections[0].ruleName) &&
+    (collab.isCollab || (Array.isArray(board.sections[0].charAuthors) && board.sections[0].charAuthors.some(Boolean)));
+
+  const lianjuRows = useMemo(() => {
+    if (!isLianjuExport || !board) return undefined;
+    return buildLianjuExportRows(board.sections[0], state.validations[0] ?? null);
+  }, [isLianjuExport, board, state.validations]);
+
   const sectionCount = board?.sections.length ?? 0;
   const splitOptions = useMemo(() => buildSplitOptions(sectionCount), [sectionCount]);
   const chunks = useMemo(() => buildChunks(sectionCount, splitValue), [sectionCount, splitValue]);
@@ -352,15 +440,16 @@ export function ExportPreview({ onClose }: { onClose: () => void }) {
         date: isLast ? date : '',
         preface: ci === 0 ? (metadata.preface || '') : '',
         footnote: isLast ? (metadata.footnote || '') : '',
-        author: resolveAuthor(metadata),
+        author: isLianjuExport ? '' : resolveAuthor(metadata),
         sectionCount: chunks[ci][1] - chunks[ci][0],
         align: isFree ? align : undefined,
         titleOrientation,
+        lianjuRows: isLianjuExport ? lianjuRows : undefined,
       });
       maxMinH = Math.max(maxMinH, minH);
     });
     return resolveAspectRatio(maxMinH);
-  }, [board, chunkLines, chunks, theme, align, isFree, titleOrientation]);
+  }, [board, chunkLines, chunks, theme, align, isFree, titleOrientation, isLianjuExport, lianjuRows]);
   const availableThemes = useMemo(() => filterThemesByRatio(aspectRatio), [aspectRatio]);
 
   // 如果当前选中模板不可用，自动切换
@@ -400,7 +489,7 @@ export function ExportPreview({ onClose }: { onClose: () => void }) {
     const rawDate = (!metadata.dateHidden && metadata.date) || '';
     const preface = metadata.preface || '';
     const footnote = metadata.footnote || '';
-    const author = resolveAuthor(metadata);
+    const author = isLianjuExport ? '' : resolveAuthor(metadata);
 
     // 转换公历日期为中文数字格式
     const date = rawDate ? convertGregorianToChinese(rawDate) : '';
@@ -412,9 +501,13 @@ export function ExportPreview({ onClose }: { onClose: () => void }) {
       }
       return t;
     })();
-    // 字体加载需覆盖所有拆分图的文本
+    const lianjuFontText = lianjuRows
+      ? lianjuRows.map(r => r.text + (r.authorLabel ? `（${r.authorLabel}）` : '')).join('')
+      : '';
+    // 字体加载需覆盖所有拆分图的文本（含联句行内作者与括号）
     const allText = exportTitle
       + chunkLines.map(cl => cl.lines.join('')).join('')
+      + lianjuFontText
       + date + preface + footnote + author;
     const colors = THEMES[theme];
 
@@ -468,6 +561,7 @@ export function ExportPreview({ onClose }: { onClose: () => void }) {
           metaLines: cl.metaLines,
           align: isFree ? align : undefined,
           titleOrientation,
+          lianjuRows: isLianjuExport ? lianjuRows : undefined,
         });
       });
       if (!isCurrent()) return;
@@ -482,7 +576,7 @@ export function ExportPreview({ onClose }: { onClose: () => void }) {
       setLoadState({ phase: 'error', message: '渲染失败，请重试' });
       console.error('Export render failed:', error);
     }
-  }, [board, chunkLines, chunks, theme, fontKey, align, isFree, titleOrientation]);
+  }, [board, chunkLines, chunks, theme, fontKey, align, isFree, titleOrientation, isLianjuExport, lianjuRows]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -536,7 +630,9 @@ export function ExportPreview({ onClose }: { onClose: () => void }) {
     setCopyState('copying');
     try {
       await copyCanvasToClipboard(canvas);
-      track('copy_image', { theme, genre: board.genre });
+      const copyProps: Record<string, string | number> = { theme, genre: board.genre };
+      if (isLianjuExport) copyProps.mode = 'lianju';
+      track('copy_image', copyProps);
       setCopyState('done');
     } catch (error) {
       console.error('Copy image failed:', error);
@@ -557,8 +653,14 @@ export function ExportPreview({ onClose }: { onClose: () => void }) {
         await new Promise(r => setTimeout(r, 300));
       }
     }
-    track('export_image', { theme, genre: board.genre, split: multi ? canvasEls.length : 0 });
-    if (isAndroid) track('save_image', { theme, genre: board.genre, split: multi ? canvasEls.length : 0 });
+    const exportProps: Record<string, string | number> = {
+      theme,
+      genre: board.genre,
+      split: multi ? canvasEls.length : 0,
+    };
+    if (isLianjuExport) exportProps.mode = 'lianju';
+    track('export_image', exportProps);
+    if (isAndroid) track('save_image', exportProps);
     setDownloadState('done');
     setTimeout(() => setDownloadState('idle'), 1500);
   };
@@ -592,7 +694,12 @@ export function ExportPreview({ onClose }: { onClose: () => void }) {
             <div
               ref={previewRef}
               className="w-full rounded-lg shadow-sm"
-              onContextMenu={() => { if (board) track('long_press_image', { theme, genre: board.genre }); }}
+              onContextMenu={() => {
+                if (!board) return;
+                const lpProps: Record<string, string | number> = { theme, genre: board.genre };
+                if (isLianjuExport) lpProps.mode = 'lianju';
+                track('long_press_image', lpProps);
+              }}
             />
             {isLoading && (
               <div className="absolute inset-0 flex items-center justify-center bg-[var(--bg-card)]/85">

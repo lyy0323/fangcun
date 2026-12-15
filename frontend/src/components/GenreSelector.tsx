@@ -1,13 +1,23 @@
 import { useState, useEffect, useRef } from 'react';
 import { useBoardContext, createBoard } from '../context/BoardContext';
+import { useCollab } from '../context/CollabContext';
 import { rulesList, track } from '../lib/api';
-import { SHI_CHAR_COUNTS, PAILV_OPTIONS, PAILV_DEFAULT_COUPLETS, type RuleListItem, type Board } from '../lib/types';
-import { X, ArrowLeft } from 'lucide-react';
+import { SHI_CHAR_COUNTS, PAILV_OPTIONS, PAILV_DEFAULT_COUPLETS, type AuthorStamp, type RuleListItem, type Board } from '../lib/types';
+import { fetchNyyyAuthorMe, getStoredApiKey, NYYY_PROFILE_URL } from '../lib/nyyyAuth';
+import { AvatarStack } from './AvatarStack';
+import { X, ArrowLeft, ExternalLink, Loader2, Users } from 'lucide-react';
 import { ImportPoemModal } from './ImportPoemModal';
 
 export function GenreSelector() {
   const { state, dispatch } = useBoardContext();
-  const [step, setStep] = useState<'genre' | 'shi' | 'ci'>('genre');
+  const { createLianjuRoom, joinLianjuRoom, requestOpenApiKeySettings, showToast } = useCollab();
+  const [step, setStep] = useState<'genre' | 'shi' | 'ci' | 'lianju' | 'lianju-need-key' | 'lianju-join'>('genre');
+  const [lianjuChecking, setLianjuChecking] = useState(false);
+  const [lianjuCreating, setLianjuCreating] = useState(false);
+  const [lianjuJoining, setLianjuJoining] = useState(false);
+  const [lianjuError, setLianjuError] = useState<string | null>(null);
+  const [joinLinkInput, setJoinLinkInput] = useState('');
+  const [hostAuthor, setHostAuthor] = useState<AuthorStamp | null>(null);
   const [ciRules, setCiRules] = useState<RuleListItem[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
@@ -47,6 +57,77 @@ export function GenreSelector() {
     const board = createBoard('Ci', rule.name, rule.char_count);
     dispatch({ type: 'ADD_BOARD', board });
     track('create_board', { genre: 'Ci', rule: rule.name });
+  };
+
+  const handleEnterLianju = async () => {
+    setLianjuError(null);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      showToast('联句需要网络连接');
+      return;
+    }
+    const key = getStoredApiKey();
+    if (!key) {
+      track('collab_entry', { status: 'no_key' });
+      setStep('lianju-need-key');
+      return;
+    }
+    setLianjuChecking(true);
+    const res = await fetchNyyyAuthorMe(key);
+    setLianjuChecking(false);
+    if (!res.ok) {
+      track('collab_entry', { status: 'invalid_key' });
+      setLianjuError(res.error);
+      setStep('lianju-need-key');
+      return;
+    }
+    track('collab_entry', { status: 'ok' });
+    setHostAuthor(res.profile);
+    setStep('lianju');
+  };
+
+  const extractRoomId = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    try {
+      const url = new URL(trimmed);
+      const q = url.searchParams.get('room');
+      if (q) return q.trim();
+    } catch {
+      const match = trimmed.match(/[?&]room=([A-Za-z0-9_-]+)/);
+      if (match) return match[1];
+    }
+    return /^[A-Za-z0-9_-]{6,32}$/.test(trimmed) ? trimmed : '';
+  };
+
+  const handleJoinByLink = async () => {
+    if (lianjuJoining) return;
+    const rid = extractRoomId(joinLinkInput);
+    if (!rid) {
+      setLianjuError('请输入有效的共享画板链接或编号');
+      return;
+    }
+    setLianjuJoining(true);
+    setLianjuError(null);
+    try {
+      dispatch({ type: 'SHOW_GENRE_SELECTOR', show: false });
+      await joinLianjuRoom(rid, undefined, 'paste');
+    } finally {
+      setLianjuJoining(false);
+    }
+  };
+
+  const handleCreateLianju = async (label: '五排' | '七排') => {
+    if (lianjuCreating) return;
+    setLianjuCreating(true);
+    setLianjuError(null);
+    try {
+      await createLianjuRoom(label);
+      dispatch({ type: 'SHOW_GENRE_SELECTOR', show: false });
+    } catch (err) {
+      setLianjuError(err instanceof Error ? err.message : '创建共享画板失败');
+    } finally {
+      setLianjuCreating(false);
+    }
   };
 
   const [showCount, setShowCount] = useState(100);
@@ -100,9 +181,9 @@ export function GenreSelector() {
     <div className="fixed inset-0 bg-[var(--overlay)] z-50 flex items-center justify-center p-4">
       <div className="bg-[var(--bg-card)] rounded-2xl shadow-[var(--shadow)] w-full max-w-md max-h-[80vh] flex flex-col overflow-hidden">
         {/* 头部 */}
-        <div className="p-4 border-b border-[var(--border)] flex items-center">
-          {/* 左侧：返回或占位 */}
-          <div className="w-8">
+        <div className="p-4 border-b border-[var(--border)] relative flex items-center justify-center">
+          {/* 左侧：返回 */}
+          <div className="absolute left-4 flex items-center">
             {step !== 'genre' && (
               <button className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--accent-light)]" onClick={() => setStep('genre')}>
                 <ArrowLeft size={14} />
@@ -110,11 +191,25 @@ export function GenreSelector() {
             )}
           </div>
           {/* 标题居中 */}
-          <h3 className="flex-1 text-center font-semibold text-base">
-            {step === 'genre' ? '选择体裁' : step === 'shi' ? '选择诗体' : '选择词牌'}
+          <h3 className="text-center font-semibold text-base">
+            {step === 'genre'
+              ? '选择体裁'
+              : step === 'shi'
+              ? '选择诗体'
+              : step === 'ci'
+              ? '选择词牌'
+              : step === 'lianju-join'
+              ? '加入联句'
+              : '发起联句'}
           </h3>
-          {/* 右侧：关闭或占位 */}
-          <div className="w-8 flex justify-end">
+          {/* 右侧：发起联句时在叉左边放头像+名字 */}
+          <div className="absolute right-4 flex items-center gap-2">
+            {step === 'lianju' && hostAuthor && (
+              <div className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                <AvatarStack authors={[hostAuthor]} maxVisible={1} size={18} />
+                <span className="max-w-[84px] truncate">{hostAuthor.name}</span>
+              </div>
+            )}
             {state.boards.length > 0 && (
               <button
                 className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--accent-light)]"
@@ -157,8 +252,25 @@ export function GenreSelector() {
                   <span className="text-xs text-[var(--text-secondary)]">自由诗</span>
                 </button>
               </div>
+              <div className="mt-6 flex items-center gap-3 text-xs">
+                <button
+                  className="text-[var(--accent)] hover:opacity-80 transition-opacity inline-flex items-center gap-1 font-medium disabled:opacity-50"
+                  disabled={lianjuChecking}
+                  onClick={() => void handleEnterLianju()}
+                >
+                  {lianjuChecking ? <Loader2 size={12} className="animate-spin" /> : <Users size={12} />}
+                  <span>{lianjuChecking ? '校验身份中…' : '联句'}</span>
+                </button>
+                <span className="text-[var(--border)]">·</span>
+                <button
+                  className="text-[var(--text-muted)] hover:text-[var(--accent)] transition-colors"
+                  onClick={() => { setLianjuError(null); setJoinLinkInput(''); setStep('lianju-join'); }}
+                >
+                  通过链接加入
+                </button>
+              </div>
               <button
-                className="mt-6 text-xs text-[var(--text-muted)] hover:text-[var(--accent)] transition-colors"
+                className="mt-2.5 text-xs text-[var(--text-muted)] hover:text-[var(--accent)] transition-colors"
                 onClick={() => setShowImport(true)}
               >
                 导入前人作品
@@ -268,6 +380,83 @@ export function GenreSelector() {
                 )}
               </div>
             </>
+          )}
+
+          {/* 联句：缺少或无效 API Key 引导 */}
+          {step === 'lianju-need-key' && (
+            <div className="py-6 px-2 text-center space-y-4">
+              <p className="text-sm text-[var(--text)]">
+                {lianjuError || '需要配置南洋吟游 API Key'}
+              </p>
+              <div className="flex flex-col gap-2">
+                <button
+                  className="w-full py-2 rounded-lg bg-[var(--accent)] text-white text-sm font-medium hover:opacity-90 transition-opacity"
+                  onClick={() => {
+                    dispatch({ type: 'SHOW_GENRE_SELECTOR', show: false });
+                    requestOpenApiKeySettings();
+                  }}
+                >
+                  前往设置
+                </button>
+                <a
+                  href={NYYY_PROFILE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1 text-xs text-[var(--accent)] hover:underline py-1"
+                >
+                  获取 Key <ExternalLink size={11} />
+                </a>
+              </div>
+            </div>
+          )}
+
+          {/* 联句：通过链接加入（兼容 Android 无地址栏场景） */}
+          {step === 'lianju-join' && (
+            <div className="py-5 space-y-3">
+              <input
+                type="text"
+                value={joinLinkInput}
+                onChange={e => { setJoinLinkInput(e.target.value); setLianjuError(null); }}
+                onKeyDown={e => { if (e.key === 'Enter') void handleJoinByLink(); }}
+                placeholder="粘贴共享画板链接或编号"
+                autoFocus
+                className="w-full h-10 border border-[var(--grid-empty-border)] rounded-lg px-3 text-sm bg-[var(--bg-input)] outline-none focus:border-[var(--accent)]"
+              />
+              {lianjuError && <div className="text-xs text-rose-500">{lianjuError}</div>}
+              <button
+                disabled={!joinLinkInput.trim() || lianjuJoining}
+                onClick={() => void handleJoinByLink()}
+                className="w-full py-2 rounded-lg bg-[var(--accent)] text-white text-sm font-medium hover:opacity-90 disabled:opacity-40"
+              >
+                {lianjuJoining ? '加入中…' : '加入'}
+              </button>
+            </div>
+          )}
+
+          {/* 联句：选择五排 / 七排 */}
+          {step === 'lianju' && (
+            <div className="py-4 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                {PAILV_OPTIONS.map(({ label }) => (
+                  <button
+                    key={label}
+                    disabled={lianjuCreating}
+                    className="h-20 rounded-xl border-2 border-[var(--border)] hover:border-[var(--accent)] hover:bg-[var(--accent-light)] flex items-center justify-center transition-all disabled:opacity-50"
+                    onClick={() => void handleCreateLianju(label)}
+                  >
+                    <span className="font-semibold text-base">{label}</span>
+                  </button>
+                ))}
+              </div>
+              {lianjuCreating && (
+                <div className="text-center text-xs text-[var(--text-muted)] flex items-center justify-center gap-1.5">
+                  <Loader2 size={13} className="animate-spin" /> 创建中…
+                </div>
+              )}
+              {lianjuError && (
+                <div className="text-center text-xs text-rose-500">{lianjuError}</div>
+              )}
+            </div>
           )}
         </div>
       </div>

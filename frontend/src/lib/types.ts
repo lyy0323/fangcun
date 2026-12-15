@@ -43,6 +43,14 @@ export function resolveAuthor(metadata?: BoardMetadata): string {
   return localStorage.getItem('default_author') ?? '';
 }
 
+export interface AuthorStamp {
+  id: string;
+  name: string;
+  avatar?: string | null;
+  color: string;
+  source?: 'nyyy' | 'guest';
+}
+
 export interface PoemSection {
   id: string;
   title: string;
@@ -54,6 +62,10 @@ export interface PoemSection {
   immersive?: boolean;
   punctOverrides?: Record<number, string>;
   auxMarks?: Record<number, string[]>;
+  /** 精确到字的署名状态（与 poemChars 等长，存 AuthorStamp.id） */
+  charAuthors?: (string | null)[];
+  /** 本节涉及的作者档案快照字典（随归档画板持久化并兼容导入导出） */
+  authorProfiles?: Record<string, AuthorStamp>;
   sectionDate?: string;
   sectionDateHidden?: boolean;
   sectionPreface?: string;

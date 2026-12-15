@@ -416,7 +416,22 @@ function reducer(state: AppState, action: Action): AppState {
       const stripImportImages = shouldExcludeImagesFromImportExport();
       const boards = [...state.boards, ...newBoards.map(b => {
         const cleaned = stripImportImages ? stripImageInspirations(b) : b;
-        return cleaned.folderId && !allFolderIds.has(cleaned.folderId) ? { ...cleaned, folderId: undefined } : cleaned;
+        const normalizedSections = cleaned.sections.map(sec => {
+          if (!Array.isArray(sec.charAuthors)) return sec;
+          const targetLen = sec.poemChars?.length ?? sec.charCount ?? 0;
+          const aligned = Array<string | null>(targetLen).fill(null);
+          for (let i = 0; i < Math.min(targetLen, sec.charAuthors.length); i++) {
+            const v = sec.charAuthors[i];
+            aligned[i] = typeof v === 'string' && v ? v : null;
+          }
+          return {
+            ...sec,
+            charAuthors: aligned,
+            authorProfiles: sec.authorProfiles && typeof sec.authorProfiles === 'object' ? sec.authorProfiles : undefined,
+          };
+        });
+        const withSections = { ...cleaned, sections: normalizedSections };
+        return withSections.folderId && !allFolderIds.has(withSections.folderId) ? { ...withSections, folderId: undefined } : withSections;
       })];
 
       if (newBoards.length === 0 && folders === state.folders) return state;
@@ -480,7 +495,8 @@ function reducer(state: AppState, action: Action): AppState {
         if (couplets >= PAILV_MAX_COUPLETS) return b;
         const charCount = sec.charCount + coupletLen;
         const poemChars = [...sec.poemChars, ...Array(coupletLen).fill(PLACEHOLDER)];
-        return updateSection(b, si, { charCount, poemChars });
+        const charAuthors = sec.charAuthors ? [...sec.charAuthors, ...Array<string | null>(coupletLen).fill(null)] : undefined;
+        return updateSection(b, si, { charCount, poemChars, ...(charAuthors ? { charAuthors } : {}) });
       });
       return { ...state, boards };
     }
@@ -496,6 +512,7 @@ function reducer(state: AppState, action: Action): AppState {
         if (couplets <= PAILV_MIN_COUPLETS) return b;
         const charCount = sec.charCount - coupletLen;
         const poemChars = sec.poemChars.slice(0, charCount);
+        const charAuthors = sec.charAuthors ? sec.charAuthors.slice(0, charCount) : undefined;
         const candidatesMap: Record<number, string[]> = {};
         for (const [k, v] of Object.entries(sec.candidatesMap)) {
           if (Number(k) < charCount) candidatesMap[Number(k)] = v;
@@ -516,7 +533,7 @@ function reducer(state: AppState, action: Action): AppState {
           }
           auxMarks = Object.keys(nextAux).length > 0 ? nextAux : undefined;
         }
-        return updateSection(b, si, { charCount, poemChars, candidatesMap, punctOverrides, auxMarks });
+        return updateSection(b, si, { charCount, poemChars, candidatesMap, punctOverrides, auxMarks, ...(charAuthors ? { charAuthors } : {}) });
       });
       return { ...state, boards };
     }
@@ -528,6 +545,7 @@ function reducer(state: AppState, action: Action): AppState {
         if (!sec) return b;
         let charCount = sec.charCount;
         let poemChars = [...sec.poemChars];
+        let charAuthors = sec.charAuthors ? [...sec.charAuthors] : undefined;
         const punctOverrides = { ...(sec.punctOverrides ?? {}) };
 
         if (action.autoExpand && b.genre === 'Shi' && isPailvRule(sec.ruleName)) {
@@ -542,7 +560,9 @@ function reducer(state: AppState, action: Action): AppState {
             const targetCouplets = Math.min(PAILV_MAX_COUPLETS, Math.ceil(needed / coupletLen));
             const targetCharCount = targetCouplets * coupletLen;
             if (targetCharCount > charCount) {
-              poemChars = [...poemChars, ...Array(targetCharCount - charCount).fill(PLACEHOLDER)];
+              const add = targetCharCount - charCount;
+              poemChars = [...poemChars, ...Array(add).fill(PLACEHOLDER)];
+              if (charAuthors) charAuthors = [...charAuthors, ...Array<string | null>(add).fill(null)];
               charCount = targetCharCount;
             }
           }
@@ -570,6 +590,7 @@ function reducer(state: AppState, action: Action): AppState {
         return updateSection(b, si, {
           charCount,
           poemChars,
+          ...(charAuthors ? { charAuthors } : {}),
           punctOverrides: Object.keys(punctOverrides).length > 0 ? punctOverrides : undefined,
         });
       });
@@ -739,7 +760,7 @@ function reducer(state: AppState, action: Action): AppState {
 // Context
 // ============================================================================
 
-const Ctx = createContext<{ state: AppState; dispatch: Dispatch<Action>; canUndo: boolean; canRedo: boolean } | null>(null);
+export const BoardCtx = createContext<{ state: AppState; dispatch: Dispatch<Action>; canUndo: boolean; canRedo: boolean } | null>(null);
 
 export function BoardProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
@@ -815,11 +836,11 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   const canUndo = !!bid && (state.undoStacks[bid]?.length ?? 0) > 0;
   const canRedo = !!bid && (state.redoStacks[bid]?.length ?? 0) > 0;
 
-  return <Ctx.Provider value={{ state, dispatch, canUndo, canRedo }}>{children}</Ctx.Provider>;
+  return <BoardCtx.Provider value={{ state, dispatch, canUndo, canRedo }}>{children}</BoardCtx.Provider>;
 }
 
 export function useBoardContext() {
-  const ctx = useContext(Ctx);
+  const ctx = useContext(BoardCtx);
   if (!ctx) throw new Error('useBoardContext must be inside BoardProvider');
   return ctx;
 }

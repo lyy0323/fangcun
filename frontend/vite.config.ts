@@ -15,14 +15,26 @@ export default defineConfig({
     proxy: {
       // 配置 SHIVA_API_TARGET 时，所有 API 经 shiva，便于验证代理链及统计。
       // 常规联调可用 CHECKER_PROXY=http://localhost:5051 指向本地 checker 服务。
-      ...(process.env.SHIVA_API_TARGET ? {} : {
-        '/api/validate_meter': process.env.CHECKER_PROXY ?? 'https://shi.sjtuguoxue.space/__checker/api',
-        '/api/free_rhyme': process.env.CHECKER_PROXY ?? 'https://shi.sjtuguoxue.space/__checker/api',
-        '/api/rules': process.env.CHECKER_PROXY ?? 'https://shi.sjtuguoxue.space/__checker/api',
-        '/api/rhyme': process.env.CHECKER_PROXY ?? 'https://shi.sjtuguoxue.space/__checker/api',
-        '/api/char/lookup': process.env.CHECKER_PROXY ?? 'https://shi.sjtuguoxue.space/__checker/api',
-      }),
+      ...(process.env.SHIVA_API_TARGET ? {} : (() => {
+        const checkerProxy = {
+          target: process.env.CHECKER_PROXY ?? 'https://shi.sjtuguoxue.space/__checker',
+          changeOrigin: true,
+        };
+        return {
+          '/api/validate_meter': checkerProxy,
+          '/api/free_rhyme': checkerProxy,
+          '/api/rules': checkerProxy,
+          '/api/rhyme': checkerProxy,
+          '/api/char/lookup': checkerProxy,
+        };
+      })()),
       '/api': shivaProxy,
+      '/__collab': {
+        target: process.env.COLLAB_API_TARGET ?? 'http://127.0.0.1:5052',
+        changeOrigin: true,
+        ws: true,
+        rewrite: (path: string) => path.replace(/^\/__collab/, ''),
+      },
       '/dashboard': shivaProxy,
       '/docs': shivaProxy,
       '/download/android': shivaProxy,
