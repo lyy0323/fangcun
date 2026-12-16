@@ -342,6 +342,7 @@ export function computeMinHeight(data: ExportData): number {
   const { lines, charCount, genre, date, preface, footnote, author, lianjuRows } = data;
   const isLianju = !!lianjuRows && lianjuRows.length > 0;
   const effectiveAuthor = isLianju ? '' : author;
+  const lianjuBottomDate = isLianju && !!date;
   const sentenceLen = data.sentenceLen ?? (charCount % 7 === 0 ? 7 : 5);
   const maxLineLen = genre !== 'Shi' ? Math.max(...lines.map(l => [...l].length), 1) : 0;
   const { fontSize, lineHeight } =
@@ -360,14 +361,18 @@ export function computeMinHeight(data: ExportData): number {
 
   const measureCanvas = document.createElement('canvas');
   const measureCtx = measureCanvas.getContext('2d')!;
-  const { prefaceH, footerH } = measureMetaHeight(measureCtx, { date, preface, footnote }, metaMaxW);
+  const { prefaceH, footerH } = measureMetaHeight(
+    measureCtx,
+    { date: lianjuBottomDate ? undefined : date, preface, footnote },
+    metaMaxW,
+  );
 
   const titleBlockH = measureTitleBlockHeight(data.title, data.titleOrientation);
   const titleRegionH = TITLE_PAD_TOP + titleBlockH;
   const rowCount = isLianju ? lianjuRows!.length : lines.length;
   const paraBreaks = !isLianju && data.align === 'justify' ? lines.filter(l => l === '').length : 0;
   const poemTotalH = rowCount * lineHeight - paraBreaks * lineHeight * 0.2;
-  const authorH = effectiveAuthor ? 40 : 0;
+  const authorH = (effectiveAuthor || lianjuBottomDate) ? 40 : 0;
   const belowPoemPad = lineHeight + footerH + authorH + 70;
   const contentH = prefaceH + poemTotalH + belowPoemPad;
   const minGap = MIN_GAP + ((data.sectionCount ?? 1) > 1 || genre === 'Free' ? lineHeight * 2 : 0);
@@ -1258,6 +1263,7 @@ export function renderToCanvas(data: ExportData): HTMLCanvasElement {
   const { title, lines, charCount, genre, theme, date, preface, footnote, lianjuRows } = data;
   const isLianju = !!lianjuRows && lianjuRows.length > 0;
   const author = isLianju ? '' : data.author;
+  const lianjuBottomDate = isLianju && !!date;
   const colors = THEMES[theme];
   const sentenceLen = data.sentenceLen ?? (charCount % 7 === 0 ? 7 : 5);
   const maxLineLen = genre !== 'Shi' ? Math.max(...lines.map(l => [...l].length)) : 0;
@@ -1279,14 +1285,18 @@ export function renderToCanvas(data: ExportData): HTMLCanvasElement {
   // ---- 测量各区域高度 ----
   const measureCanvas = document.createElement('canvas');
   const measureCtx = measureCanvas.getContext('2d')!;
-  const { prefaceH, footerH } = measureMetaHeight(measureCtx, { date, preface, footnote }, metaMaxW);
+  const { prefaceH, footerH } = measureMetaHeight(
+    measureCtx,
+    { date: lianjuBottomDate ? undefined : date, preface, footnote },
+    metaMaxW,
+  );
 
   const titleBlockH = measureTitleBlockHeight(title, data.titleOrientation);
   const titleRegionH = TITLE_PAD_TOP + titleBlockH;
   const rowCount = isLianju ? lianjuRows!.length : lines.length;
   const paraBreaks = !isLianju && data.align === 'justify' ? lines.filter(l => l === '').length : 0;
   const poemTotalH = rowCount * lineHeight - paraBreaks * lineHeight * 0.2;
-  const authorH = author ? 40 : 0;  // 署名行高度
+  const authorH = (author || lianjuBottomDate) ? 40 : 0;  // 署名行（联句时复用为底端日期行）高度
   const belowPoemPad = lineHeight + footerH + authorH + 70;
   const contentH = prefaceH + poemTotalH + belowPoemPad;
   const minGap = MIN_GAP + ((data.sectionCount ?? 1) > 1 || genre === 'Free' ? lineHeight * 2 : 0);
@@ -1392,7 +1402,7 @@ export function renderToCanvas(data: ExportData): HTMLCanvasElement {
     drawPoemLines(ctx, lines, colors, fontSize, lineHeight, poemTopBound + prefaceH, poemBottomLimit, genre, data.titleLines, data.align, data.metaLines);
   }
 
-  // ---- 署名（底部，格式 "- 署名 -"；诗居中，词左对齐） ----
+  // ---- 署名（底部，格式 "- 署名 -"；诗居中，词左对齐；联句无总署名，改将日期落于此位） ----
   const authorY = watermarkY - 30;
   if (author) {
     const authorFontSize = 32;
@@ -1410,13 +1420,18 @@ export function renderToCanvas(data: ExportData): HTMLCanvasElement {
       ctx.textAlign = 'center';
       ctx.fillText(`- ${author} -`, W / 2, authorY);
     }
+  } else if (lianjuBottomDate && date) {
+    ctx.fillStyle = colors.muted;
+    ctx.font = exportFont(400, META_FOOTER_FONT);
+    drawTextCentered(ctx, date, W / 2, authorY, META_FOOTER_FONT * 0.08);
   }
 
-  // ---- 日期 / 脚注（紧贴署名上方） ----
-  if (date || footnote) {
-    const footerBottom = authorY - (author ? 20 : 10);
+  // ---- 日期 / 脚注（紧贴署名上方；联句日期已下沉至 authorY，此处仅绘脚注） ----
+  const footerDate = lianjuBottomDate ? undefined : date;
+  if (footerDate || footnote) {
+    const footerBottom = authorY - ((author || lianjuBottomDate) ? 20 : 10);
     const footerY = footerBottom - footerH;
-    drawFooter(ctx, date, footnote, colors, footerY, genre, metaCenterX, metaMaxW, data.align);
+    drawFooter(ctx, footerDate, footnote, colors, footerY, genre, metaCenterX, metaMaxW, data.align);
   }
 
   // ---- 水印（右下角贴边，logo + 文字） ----
