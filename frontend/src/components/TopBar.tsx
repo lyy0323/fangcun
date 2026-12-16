@@ -1317,7 +1317,11 @@ export function TopBar() {
       )}
       {settingsOpen && (
         <SettingsModal
-          onClose={() => { setSettingsOpen(false); setSettingsInitSection(null); }}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsInitSection(null);
+            collab.notifySettingsClosed();
+          }}
           onExportMarkdown={handleExportMarkdown}
           initialSection={settingsInitSection}
           isCollab={collab.isCollab}

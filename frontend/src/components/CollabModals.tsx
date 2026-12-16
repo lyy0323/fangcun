@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useCollab } from '../context/CollabContext';
 import { track } from '../lib/api';
+import { NYYY_PROFILE_URL } from '../lib/nyyyAuth';
 import { PLACEHOLDER, getShiSentenceLen } from '../lib/types';
 import type { RoomDocSnapshot } from '../lib/collabTypes';
-import { X, Archive, AlertCircle, Save } from 'lucide-react';
+import { X, Archive, AlertCircle, Save, ExternalLink } from 'lucide-react';
 
 function formatArchivedPreviewLines(snap: RoomDocSnapshot): string[] {
   const sl = getShiSentenceLen(snap.ruleName, snap.charCount);
@@ -23,6 +24,7 @@ export function CollabModals() {
     joinModal,
     closeJoinModal,
     joinLianjuRoom,
+    openApiKeySettingsFromJoin,
     saveArchivedSnapshotLocally,
     archivedNotices,
     claimArchivedNotice,
@@ -130,6 +132,24 @@ export function CollabModals() {
               >
                 {submitting ? '加入中…' : '加入'}
               </button>
+            </div>
+            <div className="pt-2.5 border-t border-[var(--border)] flex items-center justify-center gap-2 text-[11px] text-[var(--text-muted)]">
+              <button
+                type="button"
+                onClick={() => openApiKeySettingsFromJoin(joinModal.roomId, joinModal.warning)}
+                className="hover:text-[var(--accent)] transition-colors"
+              >
+                配置南洋吟游 Key
+              </button>
+              <span>·</span>
+              <a
+                href={NYYY_PROFILE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-0.5 hover:text-[var(--accent)] transition-colors"
+              >
+                获取 Key <ExternalLink size={10} />
+              </a>
             </div>
           </div>
         </div>

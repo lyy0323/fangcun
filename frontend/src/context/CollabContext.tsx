@@ -370,6 +370,8 @@ export interface CollabContextValue {
   refreshHostedRooms: () => Promise<void>;
   settingsRequest: { nonce: number; section: string | null };
   requestOpenApiKeySettings: () => void;
+  openApiKeySettingsFromJoin: (roomId: string, warning?: string) => void;
+  notifySettingsClosed: () => void;
   createLianjuRoom: (ruleName: '五排' | '七排') => Promise<string>;
   joinLianjuRoom: (roomId: string, overrideGuestName?: string, via?: CollabJoinVia) => Promise<void>;
   leaveLianjuRoom: () => void;
@@ -433,6 +435,7 @@ export function CollabProvider({ children }: { children: React.ReactNode }) {
   const trackedJoinSessionRef = useRef<string | null>(null);
   const trackedFirstWriteRef = useRef<string | null>(null);
   const lastLockBlockedAtRef = useRef<Record<'edit' | 'delete', number>>({ edit: 0, delete: 0 });
+  const pendingJoinAfterSettingsRef = useRef<{ roomId: string; warning?: string } | null>(null);
 
   useEffect(() => {
     roomIdRef.current = roomId;
@@ -482,6 +485,15 @@ export function CollabProvider({ children }: { children: React.ReactNode }) {
   const requestOpenApiKeySettings = useCallback(() => {
     setSettingsRequest(prev => ({ nonce: prev.nonce + 1, section: 'import-export' }));
   }, []);
+
+  const openApiKeySettingsFromJoin = useCallback(
+    (rid: string, warning?: string) => {
+      pendingJoinAfterSettingsRef.current = { roomId: rid, warning };
+      setJoinModal(null);
+      requestOpenApiKeySettings();
+    },
+    [requestOpenApiKeySettings],
+  );
 
   const clearRoomUrlParam = useCallback(() => {
     try {
@@ -921,6 +933,18 @@ export function CollabProvider({ children }: { children: React.ReactNode }) {
     connectToRoom(roomIdRef.current);
   }, [connectToRoom]);
 
+  const notifySettingsClosed = useCallback(() => {
+    void refreshHostedRooms();
+    const pending = pendingJoinAfterSettingsRef.current;
+    if (!pending) return;
+    pendingJoinAfterSettingsRef.current = null;
+    if (getStoredApiKey()) {
+      void joinLianjuRoom(pending.roomId);
+    } else {
+      setJoinModal({ kind: 'guest_name', roomId: pending.roomId });
+    }
+  }, [joinLianjuRoom, refreshHostedRooms]);
+
   const sendOp = useCallback(
     (op: CollabOpPayload) => {
       if (!wsRef.current?.isOpen() || status === 'disconnected' || status === 'reconnecting' || status === 'connecting') {
@@ -1309,6 +1333,8 @@ export function CollabProvider({ children }: { children: React.ReactNode }) {
       refreshHostedRooms,
       settingsRequest,
       requestOpenApiKeySettings,
+      openApiKeySettingsFromJoin,
+      notifySettingsClosed,
       createLianjuRoom,
       joinLianjuRoom,
       leaveLianjuRoom,
@@ -1342,6 +1368,8 @@ export function CollabProvider({ children }: { children: React.ReactNode }) {
       reconnect,
       refreshHostedRooms,
       requestOpenApiKeySettings,
+      openApiKeySettingsFromJoin,
+      notifySettingsClosed,
       roomId,
       saveArchivedSnapshotLocally,
       scopes,
