@@ -21,6 +21,7 @@ import {
   computeMinHeight,
   resolveAspectRatio,
   filterThemesByRatio,
+  convertGregorianToChinese,
 } from '../lib/exportImage';
 import { track } from '../lib/api';
 import type { ThemeKey, FontKey, AspectRatio } from '../lib/exportImage';
@@ -187,61 +188,6 @@ function buildChunks(sectionCount: number, perImage: number | 'all'): [number, n
     chunks.push([start, Math.min(start + n, sectionCount)]);
   }
   return chunks;
-}
-
-// ============================================================================
-// 日期转换
-// ============================================================================
-
-/** 将公历日期转换为中文数字格式 */
-function convertGregorianToChinese(dateStr: string): string {
-  // 匹配公历格式：YYYY-MM-DD 或 YYYY/MM/DD 或 YYYY.MM.DD
-  const gregorianPattern = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/;
-  const match = dateStr.match(gregorianPattern);
-
-  if (!match) {
-    // 不是公历格式，原样返回（可能是农历）
-    return dateStr;
-  }
-
-  const year = match[1];
-  const month = parseInt(match[2]);
-  const day = parseInt(match[3]);
-
-  // 数字转中文
-  const numMap: Record<string, string> = {
-    '0': '〇', '1': '一', '2': '二', '3': '三', '4': '四',
-    '5': '五', '6': '六', '7': '七', '8': '八', '9': '九'
-  };
-
-  // 转换年份（逐位转换）
-  const yearChinese = year.split('').map(d => numMap[d]).join('');
-
-  // 转换月份
-  const monthChinese = month === 10 ? '十' :
-                       month === 11 ? '十一' :
-                       month === 12 ? '十二' :
-                       month < 10 ? numMap[month.toString()] : '';
-
-  // 转换日期
-  let dayChinese = '';
-  if (day === 10) {
-    dayChinese = '十';
-  } else if (day < 10) {
-    dayChinese = numMap[day.toString()];
-  } else if (day < 20) {
-    dayChinese = '十' + numMap[(day % 10).toString()];
-  } else if (day === 20) {
-    dayChinese = '二十';
-  } else if (day < 30) {
-    dayChinese = '二十' + numMap[(day % 10).toString()];
-  } else if (day === 30) {
-    dayChinese = '三十';
-  } else {
-    dayChinese = '三十' + numMap[(day % 10).toString()];
-  }
-
-  return `${yearChinese}年${monthChinese}月${dayChinese}日`;
 }
 
 // ============================================================================

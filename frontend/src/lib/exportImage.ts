@@ -1942,6 +1942,33 @@ declare global {
   }
 }
 
+/** 将公历日期（YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD）转换为中文数字格式；非公历原样返回 */
+export function convertGregorianToChinese(dateStr: string): string {
+  const match = dateStr.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (!match) return dateStr;
+  const numMap: Record<string, string> = {
+    '0': '〇', '1': '一', '2': '二', '3': '三', '4': '四',
+    '5': '五', '6': '六', '7': '七', '8': '八', '9': '九',
+  };
+  const yearChinese = match[1].split('').map(d => numMap[d]).join('');
+  const month = parseInt(match[2], 10);
+  const day = parseInt(match[3], 10);
+  const monthChinese =
+    month === 10 ? '十' :
+    month === 11 ? '十一' :
+    month === 12 ? '十二' :
+    month < 10 ? numMap[month.toString()] : '';
+  let dayChinese = '';
+  if (day === 10) dayChinese = '十';
+  else if (day < 10) dayChinese = numMap[day.toString()];
+  else if (day < 20) dayChinese = '十' + numMap[(day % 10).toString()];
+  else if (day === 20) dayChinese = '二十';
+  else if (day < 30) dayChinese = '二十' + numMap[(day % 10).toString()];
+  else if (day === 30) dayChinese = '三十';
+  else dayChinese = '三十' + numMap[(day % 10).toString()];
+  return `${yearChinese}年${monthChinese}月${dayChinese}日`;
+}
+
 export function downloadCanvas(canvas: HTMLCanvasElement, title: string, theme?: string, index?: number): Promise<void> {
   const ts = Math.floor(Date.now() / 1000);
   const safe = (s: string) => s.replace(/[\\/:*?"<>|·\s]/g, '_');
