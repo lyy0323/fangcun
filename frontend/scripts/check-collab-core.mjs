@@ -10,6 +10,8 @@ const result = await build({
     contents: `
       export * from './lib/textOt.ts';
       export * from './lib/lianjuScopes.ts';
+      export * from './lib/lianjuFormat.ts';
+      export { buildBoardMarkdown } from './lib/markdownRoundTrip.ts';
     `,
     resolveDir: srcDir,
     loader: 'ts',
@@ -35,6 +37,9 @@ const {
   computeLianjuRange,
   computeSegmentAvatarGroups,
   canRemoveLastCouplet,
+  isLianjuBoard,
+  formatLianjuText,
+  buildBoardMarkdown,
 } = mod;
 
 // 1. OT: diff/apply + astral Unicode (𠀀 U+20000)
@@ -163,6 +168,83 @@ for (const [oldS, newS] of [
   [, localOp] = transformOp(remoteOp, localOp);
   const merged = applyOp(liveAfterRemote, localOp);
   assert.equal(merged, '秋日五排联句·同咏');
+}
+
+// 7. Lianju copy-text & Markdown formatting (line-by-line, no padding spaces, tight brackets)
+{
+  const poem = [...'白日依山尽黄河入海流欲穷千里目更上一层楼千山鸟飞绝万径人踪灭'];
+  // 3 couplets 五排 (30 chars):
+  // seg 0 [0..4]: 甲
+  // seg 1 [5..14]: 乙(6字) + 丙(4字) -> 乙、丙
+  // seg 2 [15..24]: 甲
+  // seg 3 [25..29]: 丙
+  const charAuthors = [
+    ...Array(5).fill('A'),
+    ...Array(6).fill('B'),
+    ...Array(4).fill('C'),
+    ...Array(10).fill('A'),
+    ...Array(5).fill('C'),
+  ];
+  const authorProfiles = {
+    A: { id: 'A', name: '甲', color: '#111111' },
+    B: { id: 'B', name: '乙', color: '#222222' },
+    C: { id: 'C', name: '丙', color: '#333333' },
+  };
+  const sec = {
+    id: 'sec-1',
+    title: '',
+    ruleName: '五排',
+    charCount: 30,
+    poemChars: poem,
+    candidatesMap: {},
+    immersive: false,
+    charAuthors,
+    authorProfiles,
+  };
+  const board = {
+    id: 'b-lianju',
+    title: '秋夜联句',
+    genre: 'Shi',
+    rhymeBookName: 'Pingshuiyun',
+    sections: [sec],
+    inspirationCards: [],
+    createdAt: 1,
+    updatedAt: 1,
+    metadata: { author: '甲、乙、丙', date: '2026-12-16', preface: '同题联句', footnote: '注一' },
+  };
+  const plainPailv = {
+    ...board,
+    sections: [{ ...sec, charAuthors: undefined, authorProfiles: undefined }],
+  };
+
+  assert.equal(isLianjuBoard(board, false), true);
+  assert.equal(isLianjuBoard(plainPailv, false), false);
+  assert.equal(isLianjuBoard(plainPailv, true), true);
+
+  const expectedBody = [
+    '白日依山尽，（甲）',
+    '黄河入海流。',
+    '欲穷千里目，（乙、丙）',
+    '更上一层楼。',
+    '千山鸟飞绝，（甲）',
+    '万径人踪灭。（丙）',
+  ].join('\n');
+  assert.equal(formatLianjuText(sec, null), expectedBody);
+
+  const md = buildBoardMarkdown(board, { author: 'all', date: true }, [null]);
+  assert.equal(
+    md,
+    [
+      '### 秋夜联句',
+      '',
+      '> 同题联句',
+      '',
+      expectedBody,
+      '',
+      '> 注一',
+      '> 2026-12-16',
+    ].join('\n'),
+  );
 }
 
 console.log('✓ check-collab-core passed');

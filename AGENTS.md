@@ -105,6 +105,7 @@ Run backend (`python app.py`) and frontend (`cd frontend && npm run dev`) simult
   - `CHANGELOG.md` — 重要功能变更需记录，小改动可省略
   - `frontend/src/components/TopBar.tsx` — 设置面板中的更新日志（与 CHANGELOG 同步，面向用户，不写内部埋点等技术细节）
 - 部署后用 `test_api.sh` 验证生产环境
+- **部署上线后默认自动执行 `git commit` + `git push origin main`**（仅提交本次改动文件，避免把本地未跟踪字体或临时文件收入仓库）
 
 ## Android 发版流程
 

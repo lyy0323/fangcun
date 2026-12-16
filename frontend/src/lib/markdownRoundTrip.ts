@@ -5,6 +5,7 @@
 // ============================================================================
 import { flattenTitle, PLACEHOLDER, resolveAuthor, getShiSentenceLen, isPailvRule, PAILV_MAX_COUPLETS } from './types';
 import type { Board, BoardMetadata, PoemSection, ValidationResult } from './types';
+import { formatLianjuText, isLianjuBoard } from './lianjuFormat';
 
 export interface MarkdownPasteSection {
   title?: string;
@@ -29,6 +30,8 @@ export interface MarkdownPasteResult {
 export interface MarkdownExportOptions {
   author: 'off' | 'override' | 'all';
   date: boolean;
+  /** 处于联句协同态时置为 true（尚未落盘 charAuthors 的空/半成品画板也走联句格式） */
+  isCollab?: boolean;
 }
 
 // ============================================================================
@@ -53,7 +56,9 @@ export function buildBoardMarkdown(
   validations: (ValidationResult | null)[],
 ): string {
   const meta = b.metadata || {};
-  const author = opts.author === 'off' ? ''
+  const lianju = isLianjuBoard(b, !!opts.isCollab);
+  // 联句画板已在正文逐句附作者，标题行不再叠加总署名（与导出图片隐藏底部署名一致）
+  const author = lianju || opts.author === 'off' ? ''
     : opts.author === 'override' ? (meta.author ?? '')
     : resolveAuthor(meta);
   const heading = author ? `### ${flattenTitle(b.title)} / ${author}` : `### ${flattenTitle(b.title)}`;
@@ -81,6 +86,9 @@ export function buildBoardMarkdown(
       // 保留空行（分节/分段），仅丢弃纯空白行
       const sLines = (sec.lines ?? []).filter(l => l === '' || l.trim() !== '');
       lines.push(...sLines, '');
+    } else if (lianju) {
+      const validation = validations[idx] ?? null;
+      lines.push(formatLianjuText(sec, validation), '');
     } else {
       const validation = validations[idx] ?? null;
       const chars = sec.poemChars;

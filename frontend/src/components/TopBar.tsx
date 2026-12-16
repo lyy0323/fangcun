@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useBoardContext, useActiveBoard } from '../context/BoardContext';
 import { useCollab } from '../context/CollabContext';
-import { flattenTitle, PLACEHOLDER, getShiSentenceLen, isPailvRule } from '../lib/types';
+import { flattenTitle, PLACEHOLDER, getShiSentenceLen } from '../lib/types';
 import { shouldExcludeImagesFromImportExport, stripBoardsImageInspirations } from '../lib/inspirationImagePerf';
 import { Layers, Plus, ClipboardType, Check, Upload, Sun, Moon, Settings, ChevronRight, ChevronDown, X, BookOpen, Library, Lightbulb, SendHorizontal, ExternalLink, Download, FolderUp, ImageDown, ScrollText, FolderPlus, Pencil, FolderInput, ChevronUp, ArrowUpDown, ArrowDown, ArrowUp, ArrowDownAZ, Undo2, Redo2, FileText, Compass, LogOut, Link2, Archive, RefreshCw } from 'lucide-react';
 import type { Board, SortMode } from '../lib/types';
 import { track } from '../lib/api';
 import { buildBoardMarkdown } from '../lib/markdownRoundTrip';
+import { formatLianjuText, isLianjuBoard } from '../lib/lianjuFormat';
 import { buildRoomShareUrl } from '../lib/collabClient';
 import { NYYY_PROFILE_URL, clearCachedNyyyProfile } from '../lib/nyyyAuth';
 import { AvatarStack } from './AvatarStack';
@@ -766,6 +767,9 @@ export function TopBar() {
     if (board.genre === 'Free') {
       return (board.sections[0]?.lines ?? []).filter(l => l.trim()).join('\n');
     }
+    if (isLianjuBoard(board, collab.isCollab)) {
+      return formatLianjuText(board.sections[0], state.validations[0] ?? null);
+    }
     const parts: string[] = [];
 
     board.sections.forEach((sec, idx) => {
@@ -860,22 +864,17 @@ export function TopBar() {
   const handleCopy = () => {
     if (!board) return;
     const format = localStorage.getItem('fangcun_export_format') || 'plain';
+    const lianju = isLianjuBoard(board, collab.isCollab);
     const text = format === 'markdown'
       ? buildBoardMarkdown(board, {
           author: (localStorage.getItem('fangcun_export_author') || 'all') as 'off' | 'override' | 'all',
           date: localStorage.getItem('fangcun_export_date') !== '0',
+          isCollab: collab.isCollab,
         }, state.validations)
       : `${flattenTitle(board.title)}\n${buildText()}`;
-    const isLianjuBoard = collab.isCollab || (
-      board.genre === 'Shi' &&
-      board.sections.length === 1 &&
-      isPailvRule(board.sections[0].ruleName) &&
-      Array.isArray(board.sections[0].charAuthors) &&
-      board.sections[0].charAuthors.some(Boolean)
-    );
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
-      track('copy_text', isLianjuBoard ? { mode: 'lianju' } : undefined);
+      track('copy_text', lianju ? { mode: 'lianju' } : undefined);
       setTimeout(() => { setCopied(false); setExportMenuOpen(false); }, 1000);
     });
   };
