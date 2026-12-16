@@ -4,6 +4,8 @@
 
 import type { TitleOrientation } from './types';
 
+import { computeLianjuFontConfig, type LianjuRow } from './lianjuFormat';
+
 export type ThemeKey = '素白' | '朱砂' | '墨韵' | '竹青' | '藏蓝' | '烟紫' | '秋棠' | '霜灰' | '纸感' | '棉花糖' | '鱼肚白' | '极光' | '春水' | '暮山' | '星河' | '薄荷' | '大理石' | '晨暮' | '丹霞' | '碧落' | '苍翠' | '鎏金' | '西湖' | '金乌' | '烟雨' | '枯藤' | '青瓷' | '残雪' | '芭蕉' | '蝶梦' | '桃源' | '鹊桥' | '琉璃' | '草纸' | '白叶' | '卡纸' | '藕纸' | '青纹' | '樱花' | '墨荷' | '红梅' | '巴山' | '天净沙' | '烟柳';
 
 export type AspectRatio = '3:4' | '9:16' | '9:18' | 'long';
@@ -340,13 +342,17 @@ export function computeMinHeight(data: ExportData): number {
   const { lines, charCount, genre, date, preface, footnote, author, lianjuRows } = data;
   const isLianju = !!lianjuRows && lianjuRows.length > 0;
   const effectiveAuthor = isLianju ? '' : author;
+  const sentenceLen = data.sentenceLen ?? (charCount % 7 === 0 ? 7 : 5);
   const maxLineLen = genre !== 'Shi' ? Math.max(...lines.map(l => [...l].length), 1) : 0;
   const { fontSize, lineHeight } =
-    genre !== 'Shi' ? getCiFontConfig(lines.length, maxLineLen) : getShiFontConfig(charCount);
+    genre !== 'Shi'
+      ? getCiFontConfig(lines.length, maxLineLen)
+      : isLianju
+      ? computeLianjuFontConfig(sentenceLen, lianjuRows!)
+      : getShiFontConfig(charCount);
 
   let metaMaxW = META_MAX_W;
   if (genre === 'Shi') {
-    const sentenceLen = data.sentenceLen ?? (charCount % 7 === 0 ? 7 : 5);
     const charsPerLine = sentenceLen * 2 + 2;
     const letterSpacing = fontSize * 0.12;
     metaMaxW = charsPerLine * fontSize + (charsPerLine - 1) * letterSpacing;
@@ -1222,13 +1228,7 @@ function drawFooter(
 
 export type TextAlign = 'left' | 'center' | 'right' | 'justify';
 
-export interface LianjuExportRow {
-  /** 'out'（出句，左半行）或 'dui'（对句，右半行，对齐前一行标点之后） */
-  slot: 'out' | 'dui';
-  text: string;
-  /** 灰色小字加括号展示的作者串（不含括号，最多 2 人以顿号连接） */
-  authorLabel?: string;
-}
+export type LianjuExportRow = LianjuRow;
 
 export interface ExportData {
   title: string;
@@ -1259,14 +1259,18 @@ export function renderToCanvas(data: ExportData): HTMLCanvasElement {
   const isLianju = !!lianjuRows && lianjuRows.length > 0;
   const author = isLianju ? '' : data.author;
   const colors = THEMES[theme];
+  const sentenceLen = data.sentenceLen ?? (charCount % 7 === 0 ? 7 : 5);
   const maxLineLen = genre !== 'Shi' ? Math.max(...lines.map(l => [...l].length)) : 0;
   const { fontSize, lineHeight } =
-    genre !== 'Shi' ? getCiFontConfig(lines.length, maxLineLen) : getShiFontConfig(charCount);
+    genre !== 'Shi'
+      ? getCiFontConfig(lines.length, maxLineLen)
+      : isLianju
+      ? computeLianjuFontConfig(sentenceLen, lianjuRows!)
+      : getShiFontConfig(charCount);
 
   // ---- 元数据折行宽度：诗按正文行宽，词用默认边距 ----
   let metaMaxW = META_MAX_W;
   if (genre === 'Shi') {
-    const sentenceLen = data.sentenceLen ?? (charCount % 7 === 0 ? 7 : 5);
     const charsPerLine = sentenceLen * 2 + 2; // 一联 + 标点
     const letterSpacing = fontSize * 0.12;
     metaMaxW = charsPerLine * fontSize + (charsPerLine - 1) * letterSpacing;
@@ -1372,8 +1376,8 @@ export function renderToCanvas(data: ExportData): HTMLCanvasElement {
     ? poemBottomLimit - poemTotalH
     : poemTopBound + prefaceH + (poemBottomLimit - poemTopBound - prefaceH - poemTotalH) / 2;
 
-  // 元数据居中点：诗略右偏（比正文偏移量小，因为元数据无末尾标点），词用画布中心
-  const metaCenterX = genre === 'Shi' ? W / 2 + fontSize * 0.2 : W / 2;
+  // 元数据居中点：常规诗略右偏（末尾标点较轻），联句与词用画布中心
+  const metaCenterX = genre === 'Shi' && !isLianju ? W / 2 + fontSize * 0.2 : W / 2;
 
   // ---- 序言（紧贴诗句上方） ----
   if (preface) {
@@ -1782,7 +1786,7 @@ function drawLianjuLines(
   const refDuiW = measureSpacedWidth(ctx, refDuiText, letterSpacing);
   const refFullW = refOutW + letterSpacing + refDuiW;
 
-  const centerX = W / 2 + fontSize * 0.5;
+  const centerX = W / 2;
   const coupletLeftX = centerX - refFullW / 2;
   const secondHalfX = coupletLeftX + refOutW + letterSpacing;
 

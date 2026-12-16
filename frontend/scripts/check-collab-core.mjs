@@ -39,6 +39,7 @@ const {
   canRemoveLastCouplet,
   isLianjuBoard,
   formatLianjuText,
+  computeLianjuFontConfig,
   buildBoardMarkdown,
 } = mod;
 
@@ -245,6 +246,47 @@ for (const [oldS, newS] of [
       '> 2026-12-16',
     ].join('\n'),
   );
+}
+
+// 8. Lianju export font size: anchored to 44px like Wuyan/Qiyan Lvshi, gentle shrink for wide inline authors
+{
+  // 20-couplet 五排 (200 chars) with normal 2-3 char authors: stays full 44px / 96px (was 28px before!)
+  const wupaiRows = [];
+  for (let i = 0; i < 20; i++) {
+    wupaiRows.push({ slot: 'out', text: '白日依山尽，', authorLabel: '苏轼' });
+    wupaiRows.push({ slot: 'dui', text: '黄河入海流。', authorLabel: i === 19 ? '辛弃疾' : undefined });
+  }
+  assert.deepEqual(computeLianjuFontConfig(5, wupaiRows), { fontSize: 44, lineHeight: 96 });
+
+  // 五排 with two 2-char authors on final dui: gently shrinks slightly so inline author fits cleanly
+  const wupaiWideLast = [
+    { slot: 'out', text: '白日依山尽，', authorLabel: '张三、李四' },
+    { slot: 'dui', text: '黄河入海流。', authorLabel: '张三、李四' },
+  ];
+  const cfgWide = computeLianjuFontConfig(5, wupaiWideLast);
+  assert.ok(cfgWide.fontSize >= 40 && cfgWide.fontSize < 44, `expected 40..43, got ${cfgWide.fontSize}`);
+
+  // 五排 with extreme author string: clamps to floor 36px (never tiny)
+  const wupaiExtreme = [
+    { slot: 'out', text: '白日依山尽，', authorLabel: '甲' },
+    { slot: 'dui', text: '黄河入海流。', authorLabel: '上官欧阳先生、司马相如居士' },
+  ];
+  assert.equal(computeLianjuFontConfig(5, wupaiExtreme).fontSize, 36);
+
+  // 七排 with normal single-char last author: near 43px (was 28-38px before!)
+  const qipaiRows = [
+    { slot: 'out', text: '两个黄鹂鸣翠柳，', authorLabel: '杜甫' },
+    { slot: 'dui', text: '一行白鹭上青天。', authorLabel: '甲' },
+  ];
+  const cfgQi = computeLianjuFontConfig(7, qipaiRows);
+  assert.ok(cfgQi.fontSize >= 42 && cfgQi.fontSize <= 44, `expected 42..44, got ${cfgQi.fontSize}`);
+
+  // 七排 with extreme last author: clamps to floor 34px
+  const qipaiExtreme = [
+    { slot: 'out', text: '两个黄鹂鸣翠柳，', authorLabel: '杜甫' },
+    { slot: 'dui', text: '一行白鹭上青天。', authorLabel: '上官欧阳先生、司马相如居士' },
+  ];
+  assert.equal(computeLianjuFontConfig(7, qipaiExtreme).fontSize, 34);
 }
 
 console.log('✓ check-collab-core passed');

@@ -126,3 +126,77 @@ export function formatLianjuText(
     .map(row => (row.authorLabel ? `${row.text}（${row.authorLabel}）` : row.text))
     .join('\n');
 }
+
+const EXPORT_CANVAS_W = 1080;
+const LIANJU_BASE_FONT_SIZE = 44;   // 对齐五言/七言律诗基准字号
+const LIANJU_BASE_LINE_HEIGHT = 96; // 对齐五言/七言律诗基准行高
+const LIANJU_RIGHT_LIMIT = EXPORT_CANVAS_W - 44;
+const LIANJU_MIN_LEFT_X = 64;
+
+function estimateSpacedPx(text: string, fontSize: number, spacingRatio: number): number {
+  const chars = [...text];
+  if (chars.length === 0) return 0;
+  let units = 0;
+  for (const ch of chars) {
+    units += ch.charCodeAt(0) <= 0x7f ? 0.6 : 1;
+  }
+  return units * fontSize + (chars.length - 1) * fontSize * spacingRatio;
+}
+
+/**
+ * 联句导出图片字号计算：
+ * - 不受总字数/联数拖累（纵向长图自适应），以五言/七言律诗的 44px / 96px 为基准；
+ * - 根据 inline「（作者）」实际占位做温和的横向动态收缩，避免常规笔名被折行或裁切；
+ * - 设合理下限（五排 36px / 七排 34px），极端超长笔名交由绘制层署名缩放/折行兜底。
+ */
+export function computeLianjuFontConfig(
+  sentenceLen: number,
+  rows: LianjuRow[],
+): { fontSize: number; lineHeight: number } {
+  const minFontSize = sentenceLen <= 5 ? 36 : 34;
+  const fallbackHalfText = '字'.repeat(sentenceLen) + '，';
+  const refOutText = rows[0]?.text || fallbackHalfText;
+  const refDuiText = rows[1]?.text || refOutText;
+
+  for (let fontSize = LIANJU_BASE_FONT_SIZE; fontSize >= minFontSize; fontSize--) {
+    const letterSpacing = fontSize * 0.12;
+    const refOutW = estimateSpacedPx(refOutText, fontSize, 0.12);
+    const refDuiW = estimateSpacedPx(refDuiText, fontSize, 0.12);
+    const refFullW = refOutW + letterSpacing + refDuiW;
+    const centerX = EXPORT_CANVAS_W / 2;
+    const coupletLeftX = centerX - refFullW / 2;
+    const secondHalfX = coupletLeftX + refOutW + letterSpacing;
+
+    if (coupletLeftX < LIANJU_MIN_LEFT_X) continue;
+
+    const authorSize = Math.round(fontSize * 0.66);
+    const authorGap = fontSize * 0.25;
+    let fitsAll = true;
+
+    for (const row of rows) {
+      const startX = row.slot === 'out' ? coupletLeftX : secondHalfX;
+      const textW = estimateSpacedPx(row.text, fontSize, 0.12);
+      let rowRight = startX + textW;
+      if (row.authorLabel) {
+        const label = `（${row.authorLabel}）`;
+        rowRight += authorGap + estimateSpacedPx(label, authorSize, 0.06);
+      }
+      if (rowRight > LIANJU_RIGHT_LIMIT) {
+        fitsAll = false;
+        break;
+      }
+    }
+
+    if (fitsAll) {
+      return {
+        fontSize,
+        lineHeight: Math.round((fontSize * LIANJU_BASE_LINE_HEIGHT) / LIANJU_BASE_FONT_SIZE),
+      };
+    }
+  }
+
+  return {
+    fontSize: minFontSize,
+    lineHeight: Math.round((minFontSize * LIANJU_BASE_LINE_HEIGHT) / LIANJU_BASE_FONT_SIZE),
+  };
+}
