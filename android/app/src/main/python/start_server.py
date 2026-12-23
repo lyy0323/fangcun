@@ -28,7 +28,8 @@ def start(base_dir):
     os.environ["FANGCUN_CONFIG_DIR"] = config_dir
     # checker 走 coco2 的国内入口（Nginx /__checker/ → 本机 checker）：直连 Vercel 的
     # checker 跨境建连 1–20s，校验与查字都会卡；本机入口不可用时回退 Vercel。
-    os.environ.setdefault("CHECKER_URL", "https://shi.sjtuguoxue.space/__checker/api")
+    # 这里只给路径前缀，app.py 的透传路径自带 /api/，不要再拼一份（否则 /api/api）。
+    os.environ.setdefault("CHECKER_URL", "https://shi.sjtuguoxue.space/__checker")
     os.environ.setdefault("CHECKER_FALLBACK_URL", "https://checker.sjtuguoxue.space")
 
     # 2. SSL 上下文（词典代理与埋点补发共用）

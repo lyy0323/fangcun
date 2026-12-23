@@ -440,6 +440,23 @@ def _checker_keepalive(sock):
         pass
 
 
+def _checker_path_prefix(endpoint) -> str:
+    """CHECKER_URL 的路径前缀（统一为「后面续接 /api/...」的形态）。
+
+    CHECKER_URL 可以是裸源（https://checker...），也可以是带反代前缀的入口
+    （.../__checker 或 .../__checker/api）。端点路径末尾的 /api 与透传路径
+    自带的 /api 重复，先去重；否则会得到 /__checker/api/api/... 而 404。
+    """
+    prefix = (endpoint.path or "").rstrip("/")
+    if prefix.endswith("/api"):
+        prefix = prefix[:-4]
+    return prefix
+
+
+def _checker_request_target(endpoint, target: str) -> str:
+    return _checker_path_prefix(endpoint) + target
+
+
 class _CheckerClient:
     """到 checker 的唯一长连接。
 
@@ -492,6 +509,7 @@ class _CheckerClient:
         return self._conn
 
     def _attempt(self, endpoint, method, target, body, headers, attempts):
+        target = _checker_request_target(endpoint, target)
         last_error = None
         for attempt in range(attempts):
             try:

@@ -1457,6 +1457,23 @@ export function GridEditor() {
               </div>
             )}
 
+            {/* 缓存降级提示：放在格律校验结果上方，warning 色，不使用胶囊 */}
+            {!section.immersive && (sV?.__cache?.source === 'cached' || sV?.__cache?.source === 'template') && (
+              <div className="mt-2 text-xs text-amber-500" onClick={e => e.stopPropagation()}>
+                <div>
+                  格律校验失败，请检查网络{' '}
+                  <button
+                    type="button"
+                    className="underline underline-offset-2 hover:text-amber-600"
+                    onClick={retryValidation}
+                  >
+                    重试
+                  </button>
+                </div>
+                {sV.__cache.source === 'cached' && <div>以下为缓存结果：</div>}
+              </div>
+            )}
+
             {/* Errors & warnings */}
             {!section.immersive && sV && sV.errors.length > 0 && (
               <div className="mt-2 text-xs space-y-0.5">

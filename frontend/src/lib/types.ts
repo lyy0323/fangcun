@@ -155,6 +155,13 @@ export interface RhymeRelation {
   relation: string;
 }
 
+/** 仅前端运行时使用的校验结果来源，不进入画板 JSON / 导入导出。 */
+export interface ValidationCacheMeta {
+  key: string;
+  source: 'live' | 'cached' | 'template';
+  savedAt: number;
+}
+
 export interface ValidationResult {
   is_valid: boolean;
   closest_rule: ClosestRule | null;
@@ -166,6 +173,8 @@ export interface ValidationResult {
   rhyme_chars: string[];
   rhyme_groups: RhymeGroup[];
   rhyme_relations: RhymeRelation[];
+  /** 校验结果的本地来源；模板态只提供显示骨架，不代表当前文字已通过校验。 */
+  __cache?: ValidationCacheMeta;
 }
 
 export interface RhymeCategory {

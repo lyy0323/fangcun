@@ -15,6 +15,14 @@ def _normalize_poem_text(poem_text: str) -> str:
     return _EXT_A_RE.sub("\u25a1", poem_text)
 
 
+def _api_base(url: str) -> str:
+    """统一为「后面续接 /api/...」的 base：去掉入口 URL 末尾重复的 /api。"""
+    base = url.rstrip("/")
+    if base.endswith("/api"):
+        base = base[:-4]
+    return base
+
+
 class CheckerClient:
     def __init__(
         self,
@@ -22,18 +30,18 @@ class CheckerClient:
         fallback_url: str | None = None,
         timeout_seconds: float = 8.0,
     ):
-        self.primary_url = (
+        self.primary_url = _api_base(
             primary_url
             or os.environ.get("COLLAB_CHECKER_URL", "").strip()
             or os.environ.get("CHECKER_URL", "").strip()
             or "http://127.0.0.1:5051"
-        ).rstrip("/")
-        self.fallback_url = (
+        )
+        self.fallback_url = _api_base(
             fallback_url
             or os.environ.get("COLLAB_CHECKER_FALLBACK_URL", "").strip()
             or os.environ.get("CHECKER_FALLBACK_URL", "").strip()
             or "https://checker.sjtuguoxue.space"
-        ).rstrip("/")
+        )
         self.timeout_seconds = timeout_seconds
         self._client: httpx.AsyncClient | None = None
 

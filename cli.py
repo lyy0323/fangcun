@@ -32,6 +32,14 @@ _ctx = ssl.create_default_context()
 _conns: dict[str, http.client.HTTPSConnection] = {}
 
 
+def _join_path(base: str, path: str) -> str:
+    """把 base 的路径前缀接到 /api/... 路径前，避免入口以 /api 结尾时重复。"""
+    prefix = (urllib.parse.urlparse(base).path or "").rstrip("/")
+    if prefix.endswith("/api"):
+        prefix = prefix[:-4]
+    return prefix + path
+
+
 def _conn(base: str):
     parsed = urllib.parse.urlparse(base)
     host = parsed.hostname
@@ -57,7 +65,7 @@ def _conn(base: str):
 def _get(base: str, path: str):
     try:
         c = _conn(base)
-        c.request("GET", path, headers={"Connection": "keep-alive"})
+        c.request("GET", _join_path(base, path), headers={"Connection": "keep-alive"})
         resp = c.getresponse()
         body = resp.read()
         return json.loads(body)
@@ -69,7 +77,7 @@ def _post(base: str, path: str, data: dict):
     try:
         c = _conn(base)
         body = json.dumps(data).encode()
-        c.request("POST", path, body=body, headers={
+        c.request("POST", _join_path(base, path), body=body, headers={
             "Content-Type": "application/json",
             "Connection": "keep-alive",
         })
@@ -86,7 +94,7 @@ def _get_fresh(base: str, path: str):
     else:
         c = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=15, context=_ctx)
     try:
-        c.request("GET", path)
+        c.request("GET", _join_path(base, path))
         return json.loads(c.getresponse().read())
     except Exception as e:
         return {"error": str(e)}

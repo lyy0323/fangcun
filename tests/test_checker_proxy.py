@@ -266,3 +266,89 @@ def test_timeouts_are_bounded_well_under_the_old_30s():
     assert app_module.CHECKER_MAX_ATTEMPTS >= 2
     worst = app_module.CHECKER_MAX_ATTEMPTS * (app_module.CHECKER_CONNECT_TIMEOUT + app_module.CHECKER_READ_TIMEOUT)
     assert worst < 60
+
+
+@pytest.mark.parametrize("configured, expected_target", [
+    # 裸 checker 域名：保持既有行为
+    ("https://checker.sjtuguoxue.space", "/api/validate_meter"),
+    # 国内入口（Nginx 剥离 /__checker 后反代 checker）。CHECKER_URL 可能带末尾
+    # /api（3.2.0/3.2.1 的 Android 打包值），也可能只带 /__checker 前缀。
+    ("https://shi.sjtuguoxue.space/__checker", "/__checker/api/validate_meter"),
+    ("https://shi.sjtuguoxue.space/__checker/", "/__checker/api/validate_meter"),
+    ("https://shi.sjtuguoxue.space/__checker/api", "/__checker/api/validate_meter"),
+    ("https://shi.sjtuguoxue.space/__checker/api/", "/__checker/api/validate_meter"),
+    ("https://gateway.example/prefix", "/prefix/api/validate_meter"),
+])
+def test_checker_url_path_prefix_is_not_doubled(monkeypatch, configured, expected_target):
+    """CHECKER_URL 的路径前缀必须保留，但末尾 /api 不能再和 /api/... 叠成 /api/api。"""
+    monkeypatch.setattr(
+        app_module, "_CHECKER_ENDPOINTS", [app_module.urlsplit(configured)],
+    )
+    captured = {}
+    _install_record_call(monkeypatch, captured)
+    conn = _FakeConn(responses=[_FakeResp(b'{"is_valid": true}')])
+    _use_fake_connections(monkeypatch, [conn])
+
+    resp = app_module.app.test_client().post(
+        "/api/validate_meter",
+        json={"poem_text": "x", "genre": "Shi", "rhyme_book_name": "Pingshuiyun"},
+    )
+
+    assert resp.status_code == 200
+    assert conn.requests[0]["target"] == expected_target
+    assert "/api/api/" not in conn.requests[0]["target"]
+
+
+def test_checker_url_prefix_applies_to_query_strings(monkeypatch):
+    """带 query 的查字请求同样要带上前缀，并且 query 编码不变。"""
+    monkeypatch.setattr(
+        app_module, "_CHECKER_ENDPOINTS",
+        [app_module.urlsplit("https://shi.sjtuguoxue.space/__checker/api")],
+    )
+    captured = {}
+    _install_record_call(monkeypatch, captured)
+    conn = _FakeConn(responses=[_FakeResp('{"char": "中"}'.encode())])
+    _use_fake_connections(monkeypatch, [conn])
+
+    resp = app_module.app.test_client().get("/api/char/lookup?char=%E4%B8%AD&book=Pingshuiyun")
+
+    assert resp.status_code == 200
+    assert conn.requests[0]["target"] == (
+        "/__checker/api/char/lookup?char=%E4%B8%AD&book=Pingshuiyun"
+    )
+
+
+def test_checker_keepalive_uses_prefixed_target(monkeypatch):
+    """保活探针以前绕过请求路径拼接；带接入前缀的入口必须同样能探活。"""
+    monkeypatch.setattr(
+        app_module, "_CHECKER_ENDPOINTS",
+        [app_module.urlsplit("https://shi.sjtuguoxue.space/__checker/api")],
+    )
+    conn = _FakeConn(responses=[_FakeResp(b'{}')])
+    _use_fake_connections(monkeypatch, [conn])
+
+    assert app_module._CHECKER_CLIENT.warm() is True
+    assert conn.requests[0]["target"] == (
+        "/__checker/api/char/lookup?char=%E4%B8%80&book=Pingshuiyun"
+    )
+
+
+def test_fallback_endpoint_gets_its_own_path_prefix(monkeypatch):
+    """主用不可用时，回退端点也按自己的路径前缀拼接，而不是沿用主用配置。"""
+    monkeypatch.setattr(app_module, "_CHECKER_ENDPOINTS", [
+        app_module.urlsplit("http://127.0.0.1:5051"),
+        app_module.urlsplit("https://shi.sjtuguoxue.space/__checker"),
+    ])
+    captured = {}
+    _install_record_call(monkeypatch, captured)
+    monkeypatch.setattr(
+        app_module.http.client, "HTTPConnection",
+        lambda *a, **kw: _FakeConn(errors=[ConnectionRefusedError("refused")]),
+    )
+    fallback = _FakeConn(responses=[_FakeResp(b'{"is_valid": true}')])
+    monkeypatch.setattr(app_module.http.client, "HTTPSConnection", lambda *a, **kw: fallback)
+
+    resp = app_module.app.test_client().post("/api/validate_meter", json={"poem_text": "x"})
+
+    assert resp.status_code == 200
+    assert fallback.requests[0]["target"] == "/__checker/api/validate_meter"
